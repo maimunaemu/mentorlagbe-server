@@ -1,14 +1,15 @@
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
-import { MongoClient } from "mongodb";
-
-dotenv.config();
+import {
+  closeDatabase,
+  connectToDatabase,
+  logDatabaseError,
+} from "./config/db.js";
+import { getCollections, initializeIndexes } from "./config/collections.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:3000";
-const MONGODB_URI = process.env.MONGODB_URI;
 
 app.use(cors({ origin: allowedOrigin }));
 app.use(express.json());
@@ -20,39 +21,41 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-async function startServer() {
-  if (!MONGODB_URI) {
-    console.error("MongoDB connection failed: MONGODB_URI is not configured. Server was not started.");
-    process.exitCode = 1;
-    return;
-  }
-
-  let mongoClient;
+async function handleStartupFailure(context, error) {
+  logDatabaseError(context, error);
 
   try {
-    mongoClient = new MongoClient(MONGODB_URI);
-    await mongoClient.connect();
+    await closeDatabase();
+  } catch (closeError) {
+    logDatabaseError("MongoDB client cleanup failed.", closeError);
+  }
+
+  process.exitCode = 1;
+}
+
+async function startServer() {
+  let database;
+  try {
+    database = await connectToDatabase();
   } catch (error) {
-    const errorType = error instanceof Error ? error.name : "UnknownError";
-    console.error(`MongoDB Atlas connection failed (${errorType}). Server was not started.`);
-
-    if (mongoClient) {
-      try {
-        await mongoClient.close();
-      } catch (closeError) {
-        const closeErrorType = closeError instanceof Error ? closeError.name : "UnknownError";
-        console.error(`MongoDB client cleanup failed (${closeErrorType}).`);
-      }
-    }
-
-    process.exitCode = 1;
+    await handleStartupFailure("MongoDB Atlas connection failed.", error);
     return;
   }
 
-  app.locals.database = mongoClient.db("MentorLagbe");
+  const collections = getCollections(database);
+  try {
+    await initializeIndexes(collections);
+  } catch (error) {
+    await handleStartupFailure("MongoDB index initialization failed.", error);
+    return;
+  }
+
+  app.locals.collections = collections;
+  console.log("MongoDB connected and required indexes are initialized.");
+
   app.listen(PORT, () => {
     console.log(`MentorLagbe server is running on port ${PORT}`);
   });
 }
 
-startServer();
+void startServer();

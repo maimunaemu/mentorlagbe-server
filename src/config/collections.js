@@ -1,0 +1,23 @@
+export function getCollections(database) {
+  return {
+    users: database.collection("users"),
+    tuitions: database.collection("tuitions"),
+    applications: database.collection("applications"),
+    payments: database.collection("payments"),
+  };
+}
+
+export async function initializeIndexes({ users, tuitions, applications, payments }) {
+  await users.createIndex({ email: 1 }, { unique: true });
+
+  await tuitions.createIndex({ approvalStatus: 1 });
+  await tuitions.createIndex({ isActive: 1 });
+  await tuitions.createIndex({ subject: 1 });
+
+  await applications.createIndex(
+    { tuitionId: 1, studentEmail: 1 },
+    { unique: true },
+  );
+
+  await payments.createIndex({ stripeSessionId: 1 }, { unique: true, sparse: true });
+}
