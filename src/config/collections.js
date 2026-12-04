@@ -13,6 +13,14 @@ export async function initializeIndexes({ users, tuitions, applications, payment
   await tuitions.createIndex({ approvalStatus: 1 });
   await tuitions.createIndex({ isActive: 1 });
   await tuitions.createIndex({ subject: 1 });
+  await tuitions.createIndex(
+    { tutorEmail: 1, freePlanSlot: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { freePlanSlot: { $exists: true } },
+      name: "tutor_free_tuition_slot_unique",
+    },
+  );
 
   await applications.createIndex(
     { tuitionId: 1, studentEmail: 1 },

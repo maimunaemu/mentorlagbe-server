@@ -24,6 +24,10 @@ const requiredFields = [
   "description",
 ];
 
+const freePlanSlots = [1, 2];
+const maximumFreePlanPosts = 2;
+const maximumSlotRetries = 3;
+
 const publicProjection = {
   _id: 1,
   title: 1,
@@ -209,6 +213,95 @@ function parseTuitionId(value) {
   return new ObjectId(value);
 }
 
+function isFreePlanSlotConflict(error) {
+  return (
+    error?.code === 11000 &&
+    error.keyPattern?.tutorEmail === 1 &&
+    error.keyPattern?.freePlanSlot === 1
+  );
+}
+
+async function findAvailableFreePlanSlot(tuitionsCollection, tutorEmail) {
+  for (const slot of freePlanSlots) {
+    const existingSlot = await tuitionsCollection.findOne(
+      { tutorEmail, freePlanSlot: slot },
+      { projection: { _id: 1 } },
+    );
+    if (!existingSlot) {
+      return slot;
+    }
+  }
+  return undefined;
+}
+
+async function assignExistingFreePlanSlot(tuitionsCollection, tutorEmail) {
+  const unassignedTuition = await tuitionsCollection.findOne(
+    { tutorEmail, freePlanSlot: { $exists: false } },
+    { projection: { _id: 1 } },
+  );
+  if (!unassignedTuition) {
+    return true;
+  }
+
+  const slot = await findAvailableFreePlanSlot(tuitionsCollection, tutorEmail);
+  if (slot === undefined) {
+    return false;
+  }
+
+  try {
+    const result = await tuitionsCollection.updateOne(
+      {
+        _id: unassignedTuition._id,
+        tutorEmail,
+        freePlanSlot: { $exists: false },
+      },
+      { $set: { freePlanSlot: slot } },
+    );
+    return result.matchedCount > 0;
+  } catch (error) {
+    if (isFreePlanSlotConflict(error)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+async function insertFreeTutorTuition(tuitionsCollection, tuition, tutorEmail) {
+  for (let attempt = 0; attempt < maximumSlotRetries; attempt += 1) {
+    const existingCount = await tuitionsCollection.countDocuments({ tutorEmail });
+    if (existingCount >= maximumFreePlanPosts) {
+      return { limitReached: true };
+    }
+
+    const assigned = await assignExistingFreePlanSlot(tuitionsCollection, tutorEmail);
+    if (!assigned) {
+      continue;
+    }
+
+    const freePlanSlot = await findAvailableFreePlanSlot(tuitionsCollection, tutorEmail);
+    if (freePlanSlot === undefined) {
+      return { limitReached: true };
+    }
+
+    try {
+      const tuitionWithSlot = { ...tuition, freePlanSlot };
+      const result = await tuitionsCollection.insertOne(tuitionWithSlot);
+      return { result, tuition: tuitionWithSlot };
+    } catch (error) {
+      if (!isFreePlanSlotConflict(error)) {
+        throw error;
+      }
+    }
+  }
+
+  const existingCount = await tuitionsCollection.countDocuments({ tutorEmail });
+  if (existingCount >= maximumFreePlanPosts) {
+    return { limitReached: true };
+  }
+
+  throw new Error("Could not allocate a free tutor tuition slot after retrying.");
+}
+
 export function createTuitionRoutes({
   authenticate,
   requireRole,
@@ -260,24 +353,31 @@ export function createTuitionRoutes({
     };
 
     try {
-      if (String(req.tutorProfile.plan).toLowerCase() !== "pro") {
-        const existingCount = await tuitionsCollection.countDocuments({
-          tutorEmail: req.tutorProfile.email,
-        });
-        if (existingCount >= 2) {
+      let result;
+      let storedTuition = tuition;
+      if (String(req.tutorProfile.plan).toLowerCase() === "pro") {
+        result = await tuitionsCollection.insertOne(tuition);
+      } else {
+        const insertion = await insertFreeTutorTuition(
+          tuitionsCollection,
+          tuition,
+          req.tutorProfile.email,
+        );
+        if (insertion.limitReached) {
           return res.status(403).json({
             success: false,
             code: "FREE_TUITION_LIMIT_REACHED",
             message: "Free tutors can have at most 2 tuition posts.",
           });
         }
+        result = insertion.result;
+        storedTuition = insertion.tuition;
       }
 
-      const result = await tuitionsCollection.insertOne(tuition);
       return res.status(201).json({
         success: true,
         message: "Tuition submitted for approval.",
-        data: publicTuition({ ...tuition, _id: result.insertedId }),
+        data: publicTuition({ ...storedTuition, _id: result.insertedId }),
       });
     } catch (error) {
       return databaseError(res, "Failed to create tuition.", error);

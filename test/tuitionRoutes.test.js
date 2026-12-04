@@ -3,8 +3,32 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import express from "express";
 import { ObjectId } from "mongodb";
+import { getCollections, initializeIndexes } from "../src/config/collections.js";
 import { requireRole } from "../src/middleware/auth.js";
 import { createTuitionRoutes } from "../src/routes/tuitionRoutes.js";
+
+function duplicateSlotError() {
+  const error = new Error("Duplicate free tuition slot.");
+  error.code = 11000;
+  error.keyPattern = { tutorEmail: 1, freePlanSlot: 1 };
+  return error;
+}
+
+function createBarrier(parties) {
+  let arrivals = 0;
+  let release;
+  const released = new Promise((resolve) => {
+    release = resolve;
+  });
+
+  return async () => {
+    arrivals += 1;
+    if (arrivals === parties) {
+      release();
+    }
+    await released;
+  };
+}
 
 function matches(document, filter) {
   for (const [field, expected] of Object.entries(filter)) {
@@ -16,6 +40,16 @@ function matches(document, filter) {
     }
 
     const actual = document[field];
+    if (
+      expected &&
+      typeof expected === "object" &&
+      "$exists" in expected
+    ) {
+      if ((actual !== undefined) !== expected.$exists) {
+        return false;
+      }
+      continue;
+    }
     if (expected && typeof expected === "object" && "$regex" in expected) {
       if (!new RegExp(expected.$regex, expected.$options).test(String(actual ?? ""))) {
         return false;
@@ -86,11 +120,17 @@ function validateProjection(projection) {
 class FakeCollection {
   constructor(documents = []) {
     this.documents = documents;
+    this.failNextInsert = false;
+    this.duplicateSlotConflicts = 0;
+    this.slotReadBarrier = undefined;
   }
 
   async findOne(filter, options = {}) {
     validateProjection(options.projection);
     const document = this.documents.find((item) => matches(item, filter));
+    if (filter.freePlanSlot !== undefined && this.slotReadBarrier) {
+      await this.slotReadBarrier();
+    }
     return document ? project(document, options.projection) : null;
   }
 
@@ -130,6 +170,23 @@ class FakeCollection {
   }
 
   async insertOne(document) {
+    if (this.failNextInsert) {
+      this.failNextInsert = false;
+      throw new Error("Simulated tuition insertion failure.");
+    }
+
+    if (
+      document.freePlanSlot !== undefined &&
+      this.documents.some(
+        (item) =>
+          item.tutorEmail === document.tutorEmail &&
+          item.freePlanSlot === document.freePlanSlot,
+      )
+    ) {
+      this.duplicateSlotConflicts += 1;
+      throw duplicateSlotError();
+    }
+
     const inserted = { ...document, _id: new ObjectId() };
     this.documents.push(inserted);
     return { insertedId: inserted._id };
@@ -139,6 +196,18 @@ class FakeCollection {
     const document = this.documents.find((item) => matches(item, filter));
     if (!document) {
       return { matchedCount: 0 };
+    }
+    if (
+      update.$set.freePlanSlot !== undefined &&
+      this.documents.some(
+        (item) =>
+          item !== document &&
+          item.tutorEmail === document.tutorEmail &&
+          item.freePlanSlot === update.$set.freePlanSlot,
+      )
+    ) {
+      this.duplicateSlotConflicts += 1;
+      throw duplicateSlotError();
     }
     Object.assign(document, update.$set);
     return { matchedCount: 1 };
@@ -258,6 +327,36 @@ const validInput = {
   description: "Weekly mathematics lessons.",
 };
 
+test("the quota index uses only the existing four application collections", async () => {
+  const createdIndexes = [];
+  const database = {
+    collection: (name) => ({
+      createIndex: async (keys, options) => {
+        createdIndexes.push({ collection: name, keys, options });
+        return options?.name ?? "fake_index";
+      },
+    }),
+  };
+  const collections = getCollections(database);
+
+  assert.deepEqual(Object.keys(collections), ["users", "tuitions", "applications", "payments"]);
+  await initializeIndexes(collections);
+
+  assert.ok(
+    createdIndexes.some(
+      (index) =>
+        index.collection === "tuitions" &&
+        index.options?.name === "tutor_free_tuition_slot_unique" &&
+        index.options.unique === true &&
+        index.options.partialFilterExpression.freePlanSlot.$exists === true,
+    ),
+  );
+  assert.equal(
+    createdIndexes.map((index) => index.collection).filter((name) => name === "tuitions").length,
+    4,
+  );
+});
+
 test("unauthenticated users and students cannot create, update, or delete tuition", async (t) => {
   const student = makeUser({
     userId: "auth-student",
@@ -333,6 +432,68 @@ test("free tutors are limited to two lifetime posts, including inactive and reje
     (await request(inactiveHarness, "POST", "/", validInput, "test-auth-tutor-a")).status,
     403,
   );
+});
+
+test("two simultaneous free tutor requests succeed when no posts exist", async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  harness.tuitionsCollection.slotReadBarrier = createBarrier(2);
+
+  const results = await Promise.all([
+    request(harness, "POST", "/", validInput, "test-auth-tutor-a"),
+    request(harness, "POST", "/", validInput, "test-auth-tutor-a"),
+  ]);
+
+  assert.deepEqual(results.map((result) => result.status), [201, 201]);
+  assert.equal(harness.tuitionsCollection.documents.length, 2);
+  assert.equal(harness.tuitionsCollection.duplicateSlotConflicts, 1);
+});
+
+test("only one simultaneous free tutor request succeeds with one existing post", async (t) => {
+  const harness = await createHarness({
+    tuitions: [makeTuition({ approvalStatus: "rejected", isActive: false })],
+  });
+  t.after(() => harness.close());
+  harness.tuitionsCollection.slotReadBarrier = createBarrier(2);
+
+  const results = await Promise.all([
+    request(harness, "POST", "/", validInput, "test-auth-tutor-a"),
+    request(harness, "POST", "/", validInput, "test-auth-tutor-a"),
+  ]);
+
+  assert.deepEqual(
+    results.map((result) => result.status).sort((left, right) => left - right),
+    [201, 403],
+  );
+  assert.equal(harness.tuitionsCollection.documents.length, 2);
+  assert.deepEqual(
+    harness.tuitionsCollection.documents.map((item) => item.freePlanSlot).sort(),
+    [1, 2],
+  );
+});
+
+test("a failed tuition insert does not consume a free tutor slot", async (t) => {
+  const existing = makeTuition({ approvalStatus: "rejected", isActive: false });
+  const harness = await createHarness({ tuitions: [existing] });
+  t.after(() => harness.close());
+  harness.tuitionsCollection.failNextInsert = true;
+
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  let failed;
+  try {
+    failed = await request(harness, "POST", "/", validInput, "test-auth-tutor-a");
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(failed.status, 500);
+  assert.equal(harness.tuitionsCollection.documents.length, 1);
+  assert.equal(existing.freePlanSlot, 1);
+  const retry = await request(harness, "POST", "/", validInput, "test-auth-tutor-a");
+  assert.equal(retry.status, 201);
+  assert.equal(harness.tuitionsCollection.documents.length, 2);
+  assert.equal(harness.tuitionsCollection.documents[1].freePlanSlot, 2);
 });
 
 test("pro tutors can create more than two posts", async (t) => {
@@ -495,4 +656,23 @@ test("tutors delete only their own posts", async (t) => {
   assert.equal((await request(harness, "DELETE", `/${own._id}`, undefined, "test-auth-tutor-a")).status, 200);
   assert.equal(harness.tuitionsCollection.documents.length, 1);
   assert.equal(harness.tuitionsCollection.documents[0]._id.toString(), other._id.toString());
+});
+
+test("deleting a free tutor post releases its slot", async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+
+  const first = await request(harness, "POST", "/", validInput, "test-auth-tutor-a");
+  const second = await request(harness, "POST", "/", validInput, "test-auth-tutor-a");
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 201);
+  assert.equal(harness.tuitionsCollection.documents.length, 2);
+
+  assert.equal(
+    (await request(harness, "DELETE", `/${first.body.data.id}`, undefined, "test-auth-tutor-a")).status,
+    200,
+  );
+  assert.equal(harness.tuitionsCollection.documents.length, 1);
+  assert.equal((await request(harness, "POST", "/", validInput, "test-auth-tutor-a")).status, 201);
+  assert.equal(harness.tuitionsCollection.documents.length, 2);
 });
