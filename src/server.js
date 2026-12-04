@@ -1,25 +1,21 @@
+import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import { toNodeHandler } from "better-auth/node";
+import { createAuth } from "./config/auth.js";
 import {
   closeDatabase,
   connectToDatabase,
   logDatabaseError,
 } from "./config/db.js";
 import { getCollections, initializeIndexes } from "./config/collections.js";
+import { createAuthMiddleware, requireRole } from "./middleware/auth.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 const allowedOrigin = process.env.FRONTEND_URL || "http://localhost:3000";
 
-app.use(cors({ origin: allowedOrigin }));
-app.use(express.json());
-
-app.get("/api/health", (req, res) => {
-  res.json({
-    success: true,
-    message: "MentorLagbe server is running",
-  });
-});
+app.use(cors({ origin: allowedOrigin, credentials: true }));
 
 async function handleStartupFailure(context, error) {
   logDatabaseError(context, error);
@@ -34,15 +30,15 @@ async function handleStartupFailure(context, error) {
 }
 
 async function startServer() {
-  let database;
+  let databases;
   try {
-    database = await connectToDatabase();
+    databases = await connectToDatabase();
   } catch (error) {
     await handleStartupFailure("MongoDB Atlas connection failed.", error);
     return;
   }
 
-  const collections = getCollections(database);
+  const collections = getCollections(databases.applicationDatabase);
   try {
     await initializeIndexes(collections);
   } catch (error) {
@@ -50,8 +46,39 @@ async function startServer() {
     return;
   }
 
+  let auth;
+  let baseURL;
+  try {
+    ({ auth, baseURL } = createAuth({
+      client: databases.client,
+      authDatabase: databases.authDatabase,
+      applicationUsers: collections.users,
+    }));
+  } catch (error) {
+    await handleStartupFailure("Better Auth initialization failed.", error);
+    return;
+  }
+
   app.locals.collections = collections;
+  app.locals.auth = auth;
+  app.locals.authenticate = createAuthMiddleware({
+    baseURL,
+    usersCollection: collections.users,
+  });
+  app.locals.requireRole = requireRole;
+
+  app.all("/api/auth/*splat", toNodeHandler(auth));
+  app.use(express.json());
+
+  app.get("/api/health", (req, res) => {
+    res.json({
+      success: true,
+      message: "MentorLagbe server is running",
+    });
+  });
+
   console.log("MongoDB connected and required indexes are initialized.");
+  console.log("Better Auth is initialized with its database in MentorLagbeAuth.");
 
   app.listen(PORT, () => {
     console.log(`MentorLagbe server is running on port ${PORT}`);

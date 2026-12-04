@@ -4,7 +4,8 @@ import { MongoClient } from "mongodb";
 dotenv.config();
 
 const mongoUri = process.env.MONGODB_URI;
-const databaseName = "MentorLagbe";
+const applicationDatabaseName = "MentorLagbe";
+const authDatabaseName = "MentorLagbeAuth";
 
 let mongoClient;
 
@@ -16,7 +17,11 @@ export async function connectToDatabase() {
   mongoClient = new MongoClient(mongoUri);
   await mongoClient.connect();
 
-  return mongoClient.db(databaseName);
+  return {
+    client: mongoClient,
+    applicationDatabase: mongoClient.db(applicationDatabaseName),
+    authDatabase: mongoClient.db(authDatabaseName),
+  };
 }
 
 export async function closeDatabase() {
