@@ -11,6 +11,7 @@ import {
 import { getCollections, initializeIndexes } from "./config/collections.js";
 import { createAuthMiddleware, requireRole } from "./middleware/auth.js";
 import { createUserRoutes } from "./routes/userRoutes.js";
+import { createTuitionRoutes } from "./routes/tuitionRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -73,6 +74,15 @@ async function startServer() {
   app.use(
     "/api/users",
     createUserRoutes(app.locals.authenticate, collections.users),
+  );
+  app.use(
+    "/api/tuitions",
+    createTuitionRoutes({
+      authenticate: app.locals.authenticate,
+      requireRole: app.locals.requireRole,
+      tuitionsCollection: collections.tuitions,
+      usersCollection: collections.users,
+    }),
   );
 
   app.get("/api/health", (req, res) => {
