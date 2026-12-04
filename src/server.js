@@ -10,6 +10,7 @@ import {
 } from "./config/db.js";
 import { getCollections, initializeIndexes } from "./config/collections.js";
 import { createAuthMiddleware, requireRole } from "./middleware/auth.js";
+import { createUserRoutes } from "./routes/userRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -69,6 +70,10 @@ async function startServer() {
 
   app.all("/api/auth/*splat", toNodeHandler(auth));
   app.use(express.json());
+  app.use(
+    "/api/users",
+    createUserRoutes(app.locals.authenticate, collections.users),
+  );
 
   app.get("/api/health", (req, res) => {
     res.json({
