@@ -539,6 +539,129 @@ test("public listings return only approved active posts and apply safe search fi
   assert.equal((await request(harness, "GET", "/?mode=Hybrid")).status, 400);
 });
 
+test("admins can manage tuition approval while tutors and students are forbidden", async (t) => {
+  const admin = makeUser({
+    userId: "auth-admin",
+    email: "admin@example.invalid",
+    name: "Admin",
+    role: "admin",
+  });
+
+  const student = makeUser({
+    userId: "auth-student",
+    email: "student@example.invalid",
+    name: "Student",
+    role: "student",
+  });
+
+  const pendingOne = makeTuition({
+    approvalStatus: "pending",
+    freePlanSlot: 1,
+  });
+
+  const pendingTwo = makeTuition({
+    approvalStatus: "pending",
+    freePlanSlot: 2,
+  });
+
+  const approved = makeTuition();
+  const rejected = makeTuition({ approvalStatus: "rejected" });
+
+  const harness = await createHarness({
+    users: [makeUser(), student, admin],
+    tuitions: [pendingOne, pendingTwo, approved, rejected],
+  });
+
+  t.after(() => harness.close());
+
+  // Only admins can access admin endpoints.
+  assert.equal((await request(harness, "GET", "/admin/pending")).status, 401);
+
+  assert.equal(
+    (await request(harness, "GET", "/admin/pending", undefined, "test-auth-tutor-a")).status,
+    403,
+  );
+
+  assert.equal(
+    (await request(harness, "GET", "/admin/all", undefined, "test-auth-student")).status,
+    403,
+  );
+
+  // Admin can view pending tuition posts.
+  const pendingList = await request(
+    harness,
+    "GET",
+    "/admin/pending",
+    undefined,
+    "test-auth-admin",
+  );
+
+  assert.equal(pendingList.status, 200);
+  assert.equal(pendingList.body.data.length, 2);
+  assert.ok(pendingList.body.data.every((item) => item.approvalStatus === "pending"));
+  assert.ok(pendingList.body.data.every((item) => "tutorEmail" in item));
+  assert.ok(pendingList.body.data.every((item) => !("freePlanSlot" in item)));
+
+  // Admin can view all tuition posts.
+  const allList = await request(
+    harness,
+    "GET",
+    "/admin/all",
+    undefined,
+    "test-auth-admin",
+  );
+
+  assert.equal(allList.status, 200);
+  assert.equal(allList.body.data.length, 4);
+
+  // Admin can approve pending tuition.
+  const approval = await request(
+    harness,
+    "PATCH",
+    `/admin/${pendingOne._id}/approve`,
+    undefined,
+    "test-auth-admin",
+  );
+
+  assert.equal(approval.status, 200);
+  assert.equal(approval.body.data.approvalStatus, "approved");
+
+  // Admin can reject pending tuition.
+  const rejection = await request(
+    harness,
+    "PATCH",
+    `/admin/${pendingTwo._id}/reject`,
+    undefined,
+    "test-auth-admin",
+  );
+
+  assert.equal(rejection.status, 200);
+  assert.equal(rejection.body.data.approvalStatus, "rejected");
+
+  // Already processed tuition cannot be approved or rejected again.
+  assert.equal(
+    (await request(
+      harness,
+      "PATCH",
+      `/admin/${pendingOne._id}/approve`,
+      undefined,
+      "test-auth-admin",
+    )).status,
+    409,
+  );
+
+  assert.equal(
+    (await request(
+      harness,
+      "PATCH",
+      `/admin/${pendingTwo._id}/reject`,
+      undefined,
+      "test-auth-admin",
+    )).status,
+    409,
+  );
+});
+
 test("public details hide invalid, missing, pending, rejected, and inactive tuition", async (t) => {
   const approved = makeTuition();
   const pending = makeTuition({ approvalStatus: "pending" });

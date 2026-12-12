@@ -310,6 +310,7 @@ export function createTuitionRoutes({
 }) {
   const router = Router();
   const requireTutor = requireRole("tutor");
+  const requireAdmin = requireRole("admin");
 
   const loadTutorProfile = async (req, res, next) => {
     try {
@@ -381,6 +382,147 @@ export function createTuitionRoutes({
       });
     } catch (error) {
       return databaseError(res, "Failed to create tuition.", error);
+    }
+  });
+  router.get("/admin/pending", authenticate, requireAdmin, async (req, res) => {
+    try {
+      const pendingTuitions = await tuitionsCollection
+        .find(
+          { approvalStatus: "pending" },
+          {
+            projection: {
+              ...publicProjection,
+              tutorEmail: 1,
+            },
+          },
+        )
+        .sort({ createdAt: -1, _id: -1 })
+        .toArray();
+
+      return res.status(200).json({
+        success: true,
+        data: pendingTuitions.map((tuition) => ({
+          ...publicTuition(tuition),
+          tutorEmail: tuition.tutorEmail,
+        })),
+      });
+    } catch (error) {
+      return databaseError(res, "Failed to list pending tuition posts for admin.", error);
+    }
+  });
+
+  router.get("/admin/all", authenticate, requireAdmin, async (req, res) => {
+    try {
+      const allTuitions = await tuitionsCollection
+        .find(
+          {},
+          {
+            projection: {
+              ...publicProjection,
+              tutorEmail: 1,
+            },
+          },
+        )
+        .sort({ createdAt: -1, _id: -1 })
+        .toArray();
+
+      return res.status(200).json({
+        success: true,
+        data: allTuitions.map((tuition) => ({
+          ...publicTuition(tuition),
+          tutorEmail: tuition.tutorEmail,
+        })),
+      });
+    } catch (error) {
+      return databaseError(res, "Failed to list all tuition posts for admin.", error);
+    }
+  });
+
+    router.patch("/admin/:id/approve", authenticate, requireAdmin, async (req, res) => {
+    const id = parseTuitionId(req.params.id);
+
+    if (!id) {
+      return res.status(404).json({
+        success: false,
+        message: "Tuition not found.",
+      });
+    }
+
+    try {
+      const existing = await tuitionsCollection.findOne({ _id: id });
+
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: "Tuition not found.",
+        });
+      }
+
+      if (existing.approvalStatus !== "pending") {
+        return res.status(409).json({
+          success: false,
+          message: "Only pending tuition posts can be approved.",
+        });
+      }
+
+      await tuitionsCollection.updateOne(
+        { _id: id, approvalStatus: "pending" },
+        { $set: { approvalStatus: "approved" } },
+      );
+
+      const updatedTuition = await tuitionsCollection.findOne({ _id: id });
+
+      return res.status(200).json({
+        success: true,
+        message: "Tuition approved successfully.",
+        data: publicTuition(updatedTuition),
+      });
+    } catch (error) {
+      return databaseError(res, "Failed to approve tuition.", error);
+    }
+  });
+
+    router.patch("/admin/:id/reject", authenticate, requireAdmin, async (req, res) => {
+    const id = parseTuitionId(req.params.id);
+
+    if (!id) {
+      return res.status(404).json({
+        success: false,
+        message: "Tuition not found.",
+      });
+    }
+
+    try {
+      const existing = await tuitionsCollection.findOne({ _id: id });
+
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: "Tuition not found.",
+        });
+      }
+
+      if (existing.approvalStatus !== "pending") {
+        return res.status(409).json({
+          success: false,
+          message: "Only pending tuition posts can be rejected.",
+        });
+      }
+
+      await tuitionsCollection.updateOne(
+        { _id: id, approvalStatus: "pending" },
+        { $set: { approvalStatus: "rejected" } },
+      );
+
+      const updatedTuition = await tuitionsCollection.findOne({ _id: id });
+
+      return res.status(200).json({
+        success: true,
+        message: "Tuition rejected successfully.",
+        data: publicTuition(updatedTuition),
+      });
+    } catch (error) {
+      return databaseError(res, "Failed to reject tuition.", error);
     }
   });
 
