@@ -12,6 +12,7 @@ import { getCollections, initializeIndexes } from "./config/collections.js";
 import { createAuthMiddleware, requireRole } from "./middleware/auth.js";
 import { createUserRoutes } from "./routes/userRoutes.js";
 import { createTuitionRoutes } from "./routes/tuitionRoutes.js";
+import { createDashboardRoutes } from "./routes/dashboardRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -82,6 +83,17 @@ async function startServer() {
       requireRole: app.locals.requireRole,
       tuitionsCollection: collections.tuitions,
       usersCollection: collections.users,
+    }),
+  );
+  app.use(
+    "/api/dashboard",
+    createDashboardRoutes({
+      authenticate: app.locals.authenticate,
+      requireRole: app.locals.requireRole,
+      usersCollection: collections.users,
+      tuitionsCollection: collections.tuitions,
+      applicationsCollection: collections.applications,
+      paymentsCollection: collections.payments,
     }),
   );
 
