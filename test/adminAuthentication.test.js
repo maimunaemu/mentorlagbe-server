@@ -80,28 +80,45 @@ test("Admin provisioning creates one Better Auth account and is idempotent", asy
   );
   assert.deepEqual(
     await provisionAdminAccount({ auth, usersCollection, ...credentials }),
-    { created: false },
+    { created: false, passwordReset: true },
+  );
+
+  const updatedCredentials = {
+    ...credentials,
+    password: "A-different-strong-password-43",
+  };
+  assert.deepEqual(
+    await provisionAdminAccount({
+      auth,
+      usersCollection,
+      ...updatedCredentials,
+    }),
+    { created: false, passwordReset: true },
+  );
+
+  const updatedLogin = await auth.api.signInEmail({
+    body: updatedCredentials,
+  });
+  assert.equal(updatedLogin.user.role, "admin");
+  await assert.rejects(
+    auth.api.signInEmail({ body: credentials }),
   );
   await assert.rejects(
     provisionAdminAccount({
       auth,
       usersCollection,
-      email: credentials.email,
-      password: "a-different-test-password",
+      email: "another-admin@example.test",
+      password: updatedCredentials.password,
     }),
-    /does not match ADMIN_PASSWORD/,
+    /different or incomplete Admin profile/,
   );
   assert.equal(usersCollection.documents.length, 1);
   assert.equal(usersCollection.documents[0].role, "admin");
   assert.equal(usersCollection.documents[0].plan, "free");
 
-  const validLogin = await auth.api.signInEmail({
-    body: credentials,
-  });
-  assert.equal(validLogin.user.role, "admin");
   await assert.rejects(
     auth.api.signInEmail({
-      body: { ...credentials, password: "incorrect-test-password" },
+      body: { ...updatedCredentials, password: "incorrect-test-password" },
     }),
   );
 });
@@ -155,4 +172,37 @@ test("public Better Auth registration accepts students and tutors but rejects Ad
   });
   assert.equal(roleUpdate.status, 403);
   assert.equal(usersCollection.documents.length, 2);
+});
+
+test("Admin password reset refuses to modify a non-Admin Better Auth user", async (t) => {
+  configureTestAuth(t);
+  const { auth, usersCollection } = createTestAuth();
+  const credentials = {
+    name: "Student User",
+    email: "student-admin-conflict@example.test",
+    password: "A-strong-test-password-42",
+    role: "student",
+  };
+  await auth.api.signUpEmail({ body: credentials });
+  await usersCollection.updateOne(
+    { email: credentials.email },
+    { $set: { role: "admin" } },
+  );
+
+  await assert.rejects(
+    provisionAdminAccount({
+      auth,
+      usersCollection,
+      email: credentials.email,
+      password: "A-new-strong-password-43",
+    }),
+    /does not match the configured Admin profile/,
+  );
+  const studentLogin = await auth.api.signInEmail({
+    body: {
+      email: credentials.email,
+      password: credentials.password,
+    },
+  });
+  assert.equal(studentLogin.user.role, "student");
 });

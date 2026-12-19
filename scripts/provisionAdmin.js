@@ -35,7 +35,7 @@ async function provisionAdmin() {
     console.info(
       result.created
         ? "Admin account provisioned successfully."
-        : "Admin account is already provisioned.",
+        : "Admin account password reset successfully.",
     );
   } finally {
     await closeDatabase();

@@ -11,14 +11,21 @@ Run the one-time/idempotent setup command from the server project directory:
 npm run provision:admin
 ```
 
-The command uses Better Auth's email signup flow to hash the password and
-stores the linked application profile in the existing `users` collection.
-Better Auth records remain in the separate `MentorLagbeAuth` database. Running
-the command again will verify the existing Admin account rather than create a
-second one. Public registration continues to permit only Student and Tutor
-roles.
+For a new Admin, the command uses Better Auth's email signup flow to hash the
+password and stores the linked application profile in the existing `users`
+collection. Better Auth records remain in the separate `MentorLagbeAuth`
+database.
 
-Changing the configured password after provisioning does not reset an existing
-Better Auth password; use Better Auth's supported password recovery/update flow
-for an already-created account. The setup command never prints the configured
-credentials.
+If the single Admin profile already exists and its email and Better Auth user
+match `ADMIN_EMAIL`, the command resets that account's credential password with
+Better Auth's configured password hasher. It does not change the Admin email or
+role, create another Admin, or delete records. If the configured email belongs
+to a Student or Tutor, or does not match the existing Admin profile, the
+command stops without modifying another account. Public registration continues
+to permit only Student and Tutor roles.
+
+Run this command explicitly after changing `ADMIN_PASSWORD` to synchronize an
+existing Admin password. The command never prints the configured credentials.
+The running API process keeps the environment it loaded at startup; after
+changing `.env`, restart the API manually when appropriate so it uses the same
+configuration as the provisioning command.

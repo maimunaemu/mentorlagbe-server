@@ -24,20 +24,52 @@ export async function provisionAdminAccount({
       );
     }
 
-    try {
-      const result = await auth.api.signInEmail({
-        body: { email: normalizedEmail, password },
-      });
-      if (result.user?.role !== "admin") {
-        throw new Error("The existing account does not have the Admin role.");
-      }
-    } catch {
+    const authContext = await auth.$context;
+    const authUser = await authContext.internalAdapter.findUserById(
+      existingAdmin.authUserId,
+    );
+    if (
+      !authUser ||
+      authUser.role !== "admin" ||
+      typeof authUser.email !== "string" ||
+      authUser.email.trim().toLowerCase() !== normalizedEmail
+    ) {
       throw new Error(
-        "The existing Admin account does not match ADMIN_PASSWORD. Resolve the password through Better Auth before provisioning again.",
+        "The existing Better Auth account does not match the configured Admin profile; refusing to reset another account.",
       );
     }
 
-    return { created: false };
+    const { minPasswordLength, maxPasswordLength } =
+      authContext.password.config;
+    if (password.length < minPasswordLength) {
+      throw new Error(
+        "ADMIN_PASSWORD does not meet Better Auth's minimum password length.",
+      );
+    }
+    if (password.length > maxPasswordLength) {
+      throw new Error(
+        "ADMIN_PASSWORD exceeds Better Auth's maximum password length.",
+      );
+    }
+
+    const passwordHash = await authContext.password.hash(password);
+    const credentialAccount =
+      await authContext.internalAdapter.findCredentialAccount(authUser.id);
+    if (credentialAccount) {
+      await authContext.internalAdapter.updatePassword(
+        authUser.id,
+        passwordHash,
+      );
+    } else {
+      await authContext.internalAdapter.linkAccount({
+        userId: authUser.id,
+        providerId: "credential",
+        accountId: authUser.id,
+        password: passwordHash,
+      });
+    }
+
+    return { created: false, passwordReset: true };
   }
 
   const existingProfile = await usersCollection.findOne({
