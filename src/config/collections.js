@@ -9,6 +9,14 @@ export function getCollections(database) {
 
 export async function initializeIndexes({ users, tuitions, applications, payments }) {
   await users.createIndex({ email: 1 }, { unique: true });
+  await users.createIndex(
+    { role: 1 },
+    {
+      unique: true,
+      partialFilterExpression: { role: "admin" },
+      name: "single_admin_role_unique",
+    },
+  );
 
   await tuitions.createIndex({ approvalStatus: 1 });
   await tuitions.createIndex({ isActive: 1 });

@@ -59,6 +59,7 @@ export function createAuthMiddleware({ baseURL, usersCollection }) {
     req.auth = {
       userId: payload.sub,
       role: profile.role,
+      email: profile.email,
     };
     return next();
   };

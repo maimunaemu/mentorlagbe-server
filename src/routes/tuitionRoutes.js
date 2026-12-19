@@ -312,6 +312,68 @@ export function createTuitionRoutes({
   const requireTutor = requireRole("tutor");
   const requireAdmin = requireRole("admin");
 
+  const moderateTuition = async (req, res, approvalStatus) => {
+    const id = parseTuitionId(req.params.id);
+    if (!id) {
+      return res.status(404).json({
+        success: false,
+        message: "Tuition not found.",
+      });
+    }
+
+    try {
+      const existing = await tuitionsCollection.findOne({ _id: id });
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: "Tuition not found.",
+        });
+      }
+
+      if (existing.tutorEmail === req.auth.email) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot moderate your own tuition post.",
+        });
+      }
+
+      const result = await tuitionsCollection.updateOne(
+        { _id: id, approvalStatus: "pending" },
+        { $set: { approvalStatus } },
+      );
+      if (result.matchedCount === 0) {
+        const current = await tuitionsCollection.findOne({ _id: id });
+        if (!current) {
+          return res.status(404).json({
+            success: false,
+            message: "Tuition not found.",
+          });
+        }
+
+        return res.status(409).json({
+          success: false,
+          message: "This tuition post has already been moderated.",
+        });
+      }
+
+      const updatedTuition = await tuitionsCollection.findOne({ _id: id });
+      return res.status(200).json({
+        success: true,
+        message:
+          approvalStatus === "approved"
+            ? "Tuition approved successfully."
+            : "Tuition rejected successfully.",
+        data: publicTuition(updatedTuition),
+      });
+    } catch (error) {
+      return databaseError(
+        res,
+        `Failed to ${approvalStatus === "approved" ? "approve" : "reject"} tuition.`,
+        error,
+      );
+    }
+  };
+
   const loadTutorProfile = async (req, res, next) => {
     try {
       const profile = await usersCollection.findOne(
@@ -438,93 +500,13 @@ export function createTuitionRoutes({
     }
   });
 
-    router.patch("/admin/:id/approve", authenticate, requireAdmin, async (req, res) => {
-    const id = parseTuitionId(req.params.id);
+  router.patch("/admin/:id/approve", authenticate, requireAdmin, (req, res) =>
+    moderateTuition(req, res, "approved"),
+  );
 
-    if (!id) {
-      return res.status(404).json({
-        success: false,
-        message: "Tuition not found.",
-      });
-    }
-
-    try {
-      const existing = await tuitionsCollection.findOne({ _id: id });
-
-      if (!existing) {
-        return res.status(404).json({
-          success: false,
-          message: "Tuition not found.",
-        });
-      }
-
-      if (existing.approvalStatus !== "pending") {
-        return res.status(409).json({
-          success: false,
-          message: "Only pending tuition posts can be approved.",
-        });
-      }
-
-      await tuitionsCollection.updateOne(
-        { _id: id, approvalStatus: "pending" },
-        { $set: { approvalStatus: "approved" } },
-      );
-
-      const updatedTuition = await tuitionsCollection.findOne({ _id: id });
-
-      return res.status(200).json({
-        success: true,
-        message: "Tuition approved successfully.",
-        data: publicTuition(updatedTuition),
-      });
-    } catch (error) {
-      return databaseError(res, "Failed to approve tuition.", error);
-    }
-  });
-
-    router.patch("/admin/:id/reject", authenticate, requireAdmin, async (req, res) => {
-    const id = parseTuitionId(req.params.id);
-
-    if (!id) {
-      return res.status(404).json({
-        success: false,
-        message: "Tuition not found.",
-      });
-    }
-
-    try {
-      const existing = await tuitionsCollection.findOne({ _id: id });
-
-      if (!existing) {
-        return res.status(404).json({
-          success: false,
-          message: "Tuition not found.",
-        });
-      }
-
-      if (existing.approvalStatus !== "pending") {
-        return res.status(409).json({
-          success: false,
-          message: "Only pending tuition posts can be rejected.",
-        });
-      }
-
-      await tuitionsCollection.updateOne(
-        { _id: id, approvalStatus: "pending" },
-        { $set: { approvalStatus: "rejected" } },
-      );
-
-      const updatedTuition = await tuitionsCollection.findOne({ _id: id });
-
-      return res.status(200).json({
-        success: true,
-        message: "Tuition rejected successfully.",
-        data: publicTuition(updatedTuition),
-      });
-    } catch (error) {
-      return databaseError(res, "Failed to reject tuition.", error);
-    }
-  });
+  router.patch("/admin/:id/reject", authenticate, requireAdmin, (req, res) =>
+    moderateTuition(req, res, "rejected"),
+  );
 
   router.get("/", async (req, res) => {
     const allowedQueryFields = new Set([

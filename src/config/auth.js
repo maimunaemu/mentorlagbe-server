@@ -4,7 +4,7 @@ import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { jwt } from "better-auth/plugins";
 import { logDatabaseError } from "./db.js";
 
-const publicRoles = new Set(["student", "tutor"]);
+const supportedRoles = new Set(["student", "tutor", "admin"]);
 
 export function getGoogleOAuthConfiguration(env = process.env) {
   const clientId = env.GOOGLE_CLIENT_ID;
@@ -23,7 +23,10 @@ export function getGoogleOAuthConfiguration(env = process.env) {
   return { clientId, clientSecret };
 }
 
-export function getPublicRegistrationFields(user) {
+export function getPublicRegistrationFields(
+  user,
+  { allowAdminProvisioning = false } = {},
+) {
   const name = typeof user.name === "string" ? user.name.trim() : "";
   if (!name) {
     throw new APIError("BAD_REQUEST", {
@@ -32,7 +35,7 @@ export function getPublicRegistrationFields(user) {
   }
 
   const role = user.role ?? "student";
-  if (!publicRoles.has(role)) {
+  if (!supportedRoles.has(role) || (role === "admin" && !allowAdminProvisioning)) {
     throw new APIError("BAD_REQUEST", {
       message: "Public registration is limited to student and tutor accounts.",
     });
@@ -76,12 +79,18 @@ function getAuthConfiguration() {
   return { secret, baseURL, frontendOrigin };
 }
 
-export function createAuth({ client, authDatabase, applicationUsers }) {
+export function createAuth({
+  client,
+  authDatabase,
+  applicationUsers,
+  databaseAdapter,
+  allowAdminProvisioning = false,
+}) {
   const { secret, baseURL, frontendOrigin } = getAuthConfiguration();
   const googleOAuth = getGoogleOAuthConfiguration();
 
   const auth = betterAuth({
-    database: mongodbAdapter(authDatabase, { client }),
+    database: databaseAdapter ?? mongodbAdapter(authDatabase, { client }),
     baseURL,
     basePath: "/api/auth",
     secret,
@@ -94,7 +103,7 @@ export function createAuth({ client, authDatabase, applicationUsers }) {
     user: {
       additionalFields: {
         role: {
-          type: ["student", "tutor"],
+          type: ["student", "tutor", "admin"],
           required: false,
           defaultValue: "student",
           input: true,
@@ -123,7 +132,9 @@ export function createAuth({ client, authDatabase, applicationUsers }) {
       user: {
         create: {
           before: async (user) => {
-            const registrationFields = getPublicRegistrationFields(user);
+            const registrationFields = getPublicRegistrationFields(user, {
+              allowAdminProvisioning,
+            });
 
             return {
               data: {
@@ -133,8 +144,8 @@ export function createAuth({ client, authDatabase, applicationUsers }) {
             };
           },
           after: async (user) => {
-            if (!publicRoles.has(user.role)) {
-              throw new Error("Refusing to synchronize an invalid public user role.");
+            if (!supportedRoles.has(user.role)) {
+              throw new Error("Refusing to synchronize an invalid account role.");
             }
 
             try {
@@ -161,6 +172,15 @@ export function createAuth({ client, authDatabase, applicationUsers }) {
               logDatabaseError("Application profile synchronization failed.", error);
               throw new APIError("INTERNAL_SERVER_ERROR", {
                 message: "The application profile could not be created.",
+              });
+            }
+          },
+        },
+        update: {
+          before: async (user) => {
+            if (Object.hasOwn(user, "role")) {
+              throw new APIError("FORBIDDEN", {
+                message: "Account roles cannot be changed through profile updates.",
               });
             }
           },

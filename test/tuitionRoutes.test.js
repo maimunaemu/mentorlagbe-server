@@ -270,7 +270,11 @@ async function createHarness({
     if (!user) {
       return res.status(401).json({ success: false, message: "Authentication is required." });
     }
-    req.auth = { userId: user.authUserId, role: user.role };
+    req.auth = {
+      userId: user.authUserId,
+      role: user.role,
+      email: user.email,
+    };
     return next();
   };
 
@@ -342,6 +346,15 @@ test("the quota index uses only the existing four application collections", asyn
   assert.deepEqual(Object.keys(collections), ["users", "tuitions", "applications", "payments"]);
   await initializeIndexes(collections);
 
+  assert.ok(
+    createdIndexes.some(
+      (index) =>
+        index.collection === "users" &&
+        index.options?.name === "single_admin_role_unique" &&
+        index.options.unique === true &&
+        index.options.partialFilterExpression.role === "admin",
+    ),
+  );
   assert.ok(
     createdIndexes.some(
       (index) =>
@@ -576,6 +589,14 @@ test("admins can manage tuition approval while tutors and students are forbidden
 
   // Only admins can access admin endpoints.
   assert.equal((await request(harness, "GET", "/admin/pending")).status, 401);
+  assert.equal(
+    (await request(
+      harness,
+      "PATCH",
+      `/admin/${pendingOne._id}/approve`,
+    )).status,
+    401,
+  );
 
   assert.equal(
     (await request(harness, "GET", "/admin/pending", undefined, "test-auth-tutor-a")).status,
@@ -584,6 +605,26 @@ test("admins can manage tuition approval while tutors and students are forbidden
 
   assert.equal(
     (await request(harness, "GET", "/admin/all", undefined, "test-auth-student")).status,
+    403,
+  );
+  assert.equal(
+    (await request(
+      harness,
+      "PATCH",
+      `/admin/${pendingOne._id}/approve`,
+      undefined,
+      "test-auth-tutor-a",
+    )).status,
+    403,
+  );
+  assert.equal(
+    (await request(
+      harness,
+      "PATCH",
+      `/admin/${pendingOne._id}/reject`,
+      undefined,
+      "test-auth-student",
+    )).status,
     403,
   );
 
@@ -600,6 +641,16 @@ test("admins can manage tuition approval while tutors and students are forbidden
   assert.equal(pendingList.body.data.length, 2);
   assert.ok(pendingList.body.data.every((item) => item.approvalStatus === "pending"));
   assert.ok(pendingList.body.data.every((item) => "tutorEmail" in item));
+  assert.ok(pendingList.body.data.every((item) => "title" in item));
+  assert.ok(pendingList.body.data.every((item) => "subject" in item));
+  assert.ok(pendingList.body.data.every((item) => "classLevel" in item));
+  assert.ok(pendingList.body.data.every((item) => "tutorName" in item));
+  assert.ok(pendingList.body.data.every((item) => "mode" in item));
+  assert.ok(pendingList.body.data.every((item) => "location" in item));
+  assert.ok(pendingList.body.data.every((item) => "monthlyFee" in item));
+  assert.ok(pendingList.body.data.every((item) => "daysPerWeek" in item));
+  assert.ok(pendingList.body.data.every((item) => "description" in item));
+  assert.ok(pendingList.body.data.every((item) => "createdAt" in item));
   assert.ok(pendingList.body.data.every((item) => !("freePlanSlot" in item)));
 
   // Admin can view all tuition posts.
@@ -660,6 +711,57 @@ test("admins can manage tuition approval while tutors and students are forbidden
     )).status,
     409,
   );
+});
+
+test("admins cannot moderate their own posts and competing decisions are atomic", async (t) => {
+  const admin = makeUser({
+    userId: "auth-admin",
+    email: "admin@example.invalid",
+    name: "Admin",
+    role: "admin",
+  });
+  const ownPost = makeTuition({
+    tutorEmail: admin.email,
+    approvalStatus: "pending",
+  });
+  const contestedPost = makeTuition({ approvalStatus: "pending" });
+  const harness = await createHarness({
+    users: [makeUser(), admin],
+    tuitions: [ownPost, contestedPost],
+  });
+  t.after(() => harness.close());
+
+  const ownModeration = await request(
+    harness,
+    "PATCH",
+    `/admin/${ownPost._id}/approve`,
+    undefined,
+    "test-auth-admin",
+  );
+  assert.equal(ownModeration.status, 403);
+  assert.equal(ownPost.approvalStatus, "pending");
+
+  const decisions = await Promise.all([
+    request(
+      harness,
+      "PATCH",
+      `/admin/${contestedPost._id}/approve`,
+      undefined,
+      "test-auth-admin",
+    ),
+    request(
+      harness,
+      "PATCH",
+      `/admin/${contestedPost._id}/reject`,
+      undefined,
+      "test-auth-admin",
+    ),
+  ]);
+  assert.deepEqual(
+    decisions.map((decision) => decision.status).sort(),
+    [200, 409],
+  );
+  assert.ok(["approved", "rejected"].includes(contestedPost.approvalStatus));
 });
 
 test("public details hide invalid, missing, pending, rejected, and inactive tuition", async (t) => {
