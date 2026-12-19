@@ -23,6 +23,24 @@ export function getGoogleOAuthConfiguration(env = process.env) {
   return { clientId, clientSecret };
 }
 
+export function getPublicRegistrationFields(user) {
+  const name = typeof user.name === "string" ? user.name.trim() : "";
+  if (!name) {
+    throw new APIError("BAD_REQUEST", {
+      message: "Full name is required.",
+    });
+  }
+
+  const role = user.role ?? "student";
+  if (!publicRoles.has(role)) {
+    throw new APIError("BAD_REQUEST", {
+      message: "Public registration is limited to student and tutor accounts.",
+    });
+  }
+
+  return { name, role, plan: "free" };
+}
+
 function getAuthConfiguration() {
   const secret = process.env.BETTER_AUTH_SECRET;
   const configuredUrl = process.env.BETTER_AUTH_URL;
@@ -105,18 +123,12 @@ export function createAuth({ client, authDatabase, applicationUsers }) {
       user: {
         create: {
           before: async (user) => {
-            const role = user.role ?? "student";
-            if (!publicRoles.has(role)) {
-              throw new APIError("BAD_REQUEST", {
-                message: "Public registration is limited to student and tutor accounts.",
-              });
-            }
+            const registrationFields = getPublicRegistrationFields(user);
 
             return {
               data: {
                 ...user,
-                role,
-                plan: "free",
+                ...registrationFields,
               },
             };
           },
