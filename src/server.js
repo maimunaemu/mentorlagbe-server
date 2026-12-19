@@ -51,8 +51,9 @@ async function startServer() {
 
   let auth;
   let baseURL;
+  let googleOAuthEnabled;
   try {
-    ({ auth, baseURL } = createAuth({
+    ({ auth, baseURL, googleOAuthEnabled } = createAuth({
       client: databases.client,
       authDatabase: databases.authDatabase,
       applicationUsers: collections.users,
@@ -64,12 +65,16 @@ async function startServer() {
 
   app.locals.collections = collections;
   app.locals.auth = auth;
+  app.locals.googleOAuthEnabled = googleOAuthEnabled;
   app.locals.authenticate = createAuthMiddleware({
     baseURL,
     usersCollection: collections.users,
   });
   app.locals.requireRole = requireRole;
 
+  app.get("/api/auth/config", (_req, res) => {
+    res.json({ googleOAuthEnabled: app.locals.googleOAuthEnabled });
+  });
   app.all("/api/auth/*splat", toNodeHandler(auth));
   app.use(express.json());
   app.use(

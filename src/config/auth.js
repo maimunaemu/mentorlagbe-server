@@ -6,6 +6,23 @@ import { logDatabaseError } from "./db.js";
 
 const publicRoles = new Set(["student", "tutor"]);
 
+export function getGoogleOAuthConfiguration(env = process.env) {
+  const clientId = env.GOOGLE_CLIENT_ID;
+  const clientSecret = env.GOOGLE_CLIENT_SECRET;
+  const hasClientId = typeof clientId === "string" && clientId.trim().length > 0;
+  const hasClientSecret =
+    typeof clientSecret === "string" && clientSecret.trim().length > 0;
+
+  if (!hasClientId && !hasClientSecret) return null;
+  if (!hasClientId || !hasClientSecret) {
+    throw new Error(
+      "GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must both be configured.",
+    );
+  }
+
+  return { clientId, clientSecret };
+}
+
 function getAuthConfiguration() {
   const secret = process.env.BETTER_AUTH_SECRET;
   const configuredUrl = process.env.BETTER_AUTH_URL;
@@ -43,6 +60,7 @@ function getAuthConfiguration() {
 
 export function createAuth({ client, authDatabase, applicationUsers }) {
   const { secret, baseURL, frontendOrigin } = getAuthConfiguration();
+  const googleOAuth = getGoogleOAuthConfiguration();
 
   const auth = betterAuth({
     database: mongodbAdapter(authDatabase, { client }),
@@ -53,6 +71,7 @@ export function createAuth({ client, authDatabase, applicationUsers }) {
     emailAndPassword: {
       enabled: true,
     },
+    ...(googleOAuth ? { socialProviders: { google: googleOAuth } } : {}),
     user: {
       additionalFields: {
         role: {
@@ -145,5 +164,5 @@ export function createAuth({ client, authDatabase, applicationUsers }) {
     ],
   });
 
-  return { auth, baseURL };
+  return { auth, baseURL, googleOAuthEnabled: Boolean(googleOAuth) };
 }
