@@ -81,7 +81,11 @@ async function startServer() {
   app.use(express.json());
   app.use(
     "/api/users",
-    createUserRoutes(app.locals.authenticate, collections.users),
+    createUserRoutes(app.locals.authenticate, collections.users, {
+      authUsersCollection: databases.authDatabase.collection("user"),
+      tuitionsCollection: collections.tuitions,
+      client: databases.client,
+    }),
   );
   app.use(
     "/api/applications",
