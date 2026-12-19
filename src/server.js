@@ -14,6 +14,7 @@ import { createUserRoutes } from "./routes/userRoutes.js";
 import { createTuitionRoutes } from "./routes/tuitionRoutes.js";
 import { createDashboardRoutes } from "./routes/dashboardRoutes.js";
 import { createAdminRoutes } from "./routes/adminRoutes.js";
+import { createApplicationRoutes } from "./routes/applicationRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -81,6 +82,16 @@ async function startServer() {
   app.use(
     "/api/users",
     createUserRoutes(app.locals.authenticate, collections.users),
+  );
+  app.use(
+    "/api/applications",
+    createApplicationRoutes({
+      authenticate: app.locals.authenticate,
+      requireRole: app.locals.requireRole,
+      applicationsCollection: collections.applications,
+      tuitionsCollection: collections.tuitions,
+      usersCollection: collections.users,
+    }),
   );
   app.use(
     "/api/tuitions",
