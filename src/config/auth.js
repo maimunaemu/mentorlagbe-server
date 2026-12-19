@@ -70,6 +70,7 @@ export function createAuth({ client, authDatabase, applicationUsers }) {
     trustedOrigins: [frontendOrigin],
     emailAndPassword: {
       enabled: true,
+      minPasswordLength: 6,
     },
     ...(googleOAuth ? { socialProviders: { google: googleOAuth } } : {}),
     user: {
