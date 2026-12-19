@@ -9,6 +9,7 @@ export function getCollections(database) {
 
 export async function initializeIndexes({ users, tuitions, applications, payments }) {
   await users.createIndex({ email: 1 }, { unique: true });
+  await users.createIndex({ role: 1, plan: 1, createdAt: -1 });
   await users.createIndex(
     { role: 1 },
     {
@@ -36,4 +37,5 @@ export async function initializeIndexes({ users, tuitions, applications, payment
   );
 
   await payments.createIndex({ stripeSessionId: 1 }, { unique: true, sparse: true });
+  await payments.createIndex({ paymentStatus: 1, paidAt: -1 });
 }

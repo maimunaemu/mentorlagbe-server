@@ -322,6 +322,29 @@ export function createTuitionRoutes({
     }
 
     try {
+      if (
+        req.body !== undefined &&
+        (!req.body ||
+          typeof req.body !== "object" ||
+          Array.isArray(req.body) ||
+          Object.keys(req.body).some((key) => key !== "expectedStatus"))
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Only expectedStatus may be provided.",
+        });
+      }
+      const expectedStatus = req.body?.expectedStatus;
+      if (
+        expectedStatus !== undefined &&
+        !["pending", "approved", "rejected"].includes(expectedStatus)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "expectedStatus is invalid.",
+        });
+      }
+
       const existing = await tuitionsCollection.findOne({ _id: id });
       if (!existing) {
         return res.status(404).json({
@@ -337,8 +360,16 @@ export function createTuitionRoutes({
         });
       }
 
+      if (expectedStatus !== undefined && existing.approvalStatus !== expectedStatus) {
+        return res.status(409).json({
+          success: false,
+          message: "The tuition status changed since it was loaded.",
+        });
+      }
+
+      const currentStatus = existing.approvalStatus;
       const result = await tuitionsCollection.updateOne(
-        { _id: id, approvalStatus: "pending" },
+        { _id: id, approvalStatus: currentStatus },
         { $set: { approvalStatus } },
       );
       if (result.matchedCount === 0) {
@@ -352,7 +383,7 @@ export function createTuitionRoutes({
 
         return res.status(409).json({
           success: false,
-          message: "This tuition post has already been moderated.",
+          message: "The tuition status changed during moderation.",
         });
       }
 

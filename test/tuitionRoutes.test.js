@@ -689,28 +689,34 @@ test("admins can manage tuition approval while tutors and students are forbidden
   assert.equal(rejection.status, 200);
   assert.equal(rejection.body.data.approvalStatus, "rejected");
 
-  // Already processed tuition cannot be approved or rejected again.
-  assert.equal(
-    (await request(
-      harness,
-      "PATCH",
-      `/admin/${pendingOne._id}/approve`,
-      undefined,
-      "test-auth-admin",
-    )).status,
-    409,
+  const reconsideredApproval = await request(
+    harness,
+    "PATCH",
+    `/admin/${pendingTwo._id}/approve`,
+    { expectedStatus: "rejected" },
+    "test-auth-admin",
   );
+  assert.equal(reconsideredApproval.status, 200);
+  assert.equal(reconsideredApproval.body.data.approvalStatus, "approved");
 
-  assert.equal(
-    (await request(
-      harness,
-      "PATCH",
-      `/admin/${pendingTwo._id}/reject`,
-      undefined,
-      "test-auth-admin",
-    )).status,
-    409,
+  const reconsideredRejection = await request(
+    harness,
+    "PATCH",
+    `/admin/${pendingOne._id}/reject`,
+    { expectedStatus: "approved" },
+    "test-auth-admin",
   );
+  assert.equal(reconsideredRejection.status, 200);
+  assert.equal(reconsideredRejection.body.data.approvalStatus, "rejected");
+
+  const staleDecision = await request(
+    harness,
+    "PATCH",
+    `/admin/${pendingOne._id}/approve`,
+    { expectedStatus: "pending" },
+    "test-auth-admin",
+  );
+  assert.equal(staleDecision.status, 409);
 });
 
 test("admins cannot moderate their own posts and competing decisions are atomic", async (t) => {
@@ -746,14 +752,14 @@ test("admins cannot moderate their own posts and competing decisions are atomic"
       harness,
       "PATCH",
       `/admin/${contestedPost._id}/approve`,
-      undefined,
+      { expectedStatus: "pending" },
       "test-auth-admin",
     ),
     request(
       harness,
       "PATCH",
       `/admin/${contestedPost._id}/reject`,
-      undefined,
+      { expectedStatus: "pending" },
       "test-auth-admin",
     ),
   ]);

@@ -51,22 +51,37 @@ class FakeCollection {
     ];
   }
 
-  aggregate(pipeline) {
-    const match = pipeline.find((stage) => stage.$match)?.$match ?? {};
-    const totals = new Map();
-    for (const document of this.documents.filter((item) => matches(item, match))) {
-      const currency = document.currency.toLowerCase();
-      totals.set(
-        currency,
-        (totals.get(currency) ?? 0) + document.amount_total,
-      );
-    }
-    return {
+  find(filter, options = {}) {
+    let results = this.documents.filter((document) => matches(document, filter));
+    let limit = results.length;
+    const cursor = {
+      sort: (fields) => {
+        results = [...results].sort((left, right) => {
+          for (const [field, direction] of Object.entries(fields)) {
+            const leftValue = left[field] instanceof Date ? left[field].getTime() : left[field];
+            const rightValue = right[field] instanceof Date ? right[field].getTime() : right[field];
+            if (leftValue < rightValue) return -direction;
+            if (leftValue > rightValue) return direction;
+          }
+          return 0;
+        });
+        return cursor;
+      },
+      limit: (value) => {
+        limit = value;
+        return cursor;
+      },
       toArray: async () =>
-        [...totals]
-          .map(([_id, amountMinor]) => ({ _id, amountMinor }))
-          .sort((left, right) => left._id.localeCompare(right._id)),
+        results.slice(0, limit).map((document) => {
+          if (!options.projection) return { ...document };
+          return Object.fromEntries(
+            Object.keys(options.projection)
+              .filter((field) => options.projection[field] === 1 && document[field] !== undefined)
+              .map((field) => [field, document[field]]),
+          );
+        }),
     };
+    return cursor;
   }
 }
 
@@ -263,7 +278,7 @@ test("tutor statistics count only the tutor's own tuition and applicants", async
   });
 });
 
-test("admin statistics count paid Stripe revenue only and group by currency", async (t) => {
+test("admin statistics count paid whole-unit payment revenue", async (t) => {
   const harness = await createHarness({
     users: [
       makeUser({
@@ -284,10 +299,9 @@ test("admin statistics count paid Stripe revenue only and group by currency", as
       { approvalStatus: "rejected" },
     ],
     payments: [
-      { payment_status: "paid", currency: "usd", amount_total: 1299 },
-      { payment_status: "paid", currency: "usd", amount_total: 500 },
-      { payment_status: "paid", currency: "bdt", amount_total: 25000 },
-      { payment_status: "unpaid", currency: "usd", amount_total: 9900 },
+      { paymentStatus: "paid", currency: "usd", amount: 12.99 },
+      { paymentStatus: "paid", currency: "usd", amount: 5 },
+      { paymentStatus: "unpaid", currency: "usd", amount: 99 },
     ],
   });
   t.after(() => harness.close());
@@ -297,11 +311,25 @@ test("admin statistics count paid Stripe revenue only and group by currency", as
   assert.deepEqual(result.body.data, {
     totalUsers: 2,
     totalTutors: 1,
-    pendingTuitions: 1,
-    approvedTuitions: 2,
-    totalStripeRevenue: [
-      { currency: "bdt", amountMinor: 25000 },
-      { currency: "usd", amountMinor: 1799 },
-    ],
+    totalStudents: 0,
+    tuitions: { pending: 1, approved: 2, rejected: 1, total: 4 },
+    totalRevenue: 17.99,
+    currency: "USD",
+    totalTransactions: 2,
+    recentActivity: {
+      users: [
+        {
+          email: "admin@example.invalid",
+          role: "admin",
+          plan: "free",
+        },
+        {
+          email: "tutor@example.invalid",
+          role: "tutor",
+          plan: "free",
+        },
+      ],
+      pendingTuitions: [{ approvalStatus: "pending" }],
+    },
   });
 });

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { logDatabaseError } from "../config/db.js";
+import { createAdminStatsHandler } from "./adminRoutes.js";
 
 function databaseError(res, context, error) {
   logDatabaseError(context, error);
@@ -50,6 +51,11 @@ export function createDashboardRoutes({
   paymentsCollection,
 }) {
   const router = Router();
+  const adminStatsHandler = createAdminStatsHandler({
+    usersCollection,
+    tuitionsCollection,
+    paymentsCollection,
+  });
 
   router.get(
     "/student/stats",
@@ -157,60 +163,7 @@ export function createDashboardRoutes({
     "/admin/stats",
     authenticate,
     requireRole("admin"),
-    async (_req, res) => {
-      try {
-        const [
-          totalUsers,
-          totalTutors,
-          pendingTuitions,
-          approvedTuitions,
-          totalStripeRevenue,
-        ] = await Promise.all([
-          usersCollection.countDocuments({}),
-          usersCollection.countDocuments({ role: "tutor" }),
-          tuitionsCollection.countDocuments({ approvalStatus: "pending" }),
-          tuitionsCollection.countDocuments({ approvalStatus: "approved" }),
-          paymentsCollection
-            .aggregate([
-              {
-                $match: {
-                  payment_status: "paid",
-                  amount_total: { $type: "number" },
-                  currency: { $type: "string" },
-                },
-              },
-              {
-                $group: {
-                  _id: { $toLower: "$currency" },
-                  amountMinor: { $sum: "$amount_total" },
-                },
-              },
-              { $sort: { _id: 1 } },
-            ])
-            .toArray(),
-        ]);
-
-        return res.status(200).json({
-          success: true,
-          data: {
-            totalUsers,
-            totalTutors,
-            pendingTuitions,
-            approvedTuitions,
-            totalStripeRevenue: totalStripeRevenue.map(({ _id, amountMinor }) => ({
-              currency: _id,
-              amountMinor,
-            })),
-          },
-        });
-      } catch (error) {
-        return databaseError(
-          res,
-          "Failed to retrieve admin dashboard statistics.",
-          error,
-        );
-      }
-    },
+    adminStatsHandler,
   );
 
   return router;

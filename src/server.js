@@ -13,6 +13,7 @@ import { createAuthMiddleware, requireRole } from "./middleware/auth.js";
 import { createUserRoutes } from "./routes/userRoutes.js";
 import { createTuitionRoutes } from "./routes/tuitionRoutes.js";
 import { createDashboardRoutes } from "./routes/dashboardRoutes.js";
+import { createAdminRoutes } from "./routes/adminRoutes.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -99,6 +100,18 @@ async function startServer() {
       tuitionsCollection: collections.tuitions,
       applicationsCollection: collections.applications,
       paymentsCollection: collections.payments,
+    }),
+  );
+  app.use(
+    "/api/admin",
+    createAdminRoutes({
+      authenticate: app.locals.authenticate,
+      requireRole: app.locals.requireRole,
+      usersCollection: collections.users,
+      tuitionsCollection: collections.tuitions,
+      paymentsCollection: collections.payments,
+      authUsersCollection: databases.authDatabase.collection("user"),
+      client: databases.client,
     }),
   );
 
