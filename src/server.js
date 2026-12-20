@@ -114,6 +114,7 @@ async function startServer() {
       authenticate: app.locals.authenticate,
       requireRole: app.locals.requireRole,
       tuitionsCollection: collections.tuitions,
+      applicationsCollection: collections.applications,
       usersCollection: collections.users,
     }),
   );

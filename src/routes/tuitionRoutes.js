@@ -150,6 +150,17 @@ function validateTuitionInput(body, { partial = false } = {}) {
       if (image.length > 2048) {
         return { error: "bannerImage is too long." };
       }
+      if (image.length > 0) {
+        let parsed;
+        try {
+          parsed = new URL(image);
+        } catch {
+          return { error: "bannerImage must be a valid https URL." };
+        }
+        if (parsed.protocol !== "https:") {
+          return { error: "bannerImage must be a valid https URL." };
+        }
+      }
       value.bannerImage = image;
     }
   }
@@ -306,6 +317,7 @@ export function createTuitionRoutes({
   authenticate,
   requireRole,
   tuitionsCollection,
+  applicationsCollection,
   usersCollection,
 }) {
   const router = Router();
@@ -539,6 +551,103 @@ export function createTuitionRoutes({
     moderateTuition(req, res, "rejected"),
   );
 
+  // Registered before GET /:id so "/my" is never treated as a tuition id.
+  router.get("/my", authenticate, requireTutor, loadTutorProfile, async (req, res) => {
+    const allowedQueryFields = new Set([
+      "search",
+      "approvalStatus",
+      "isActive",
+      "page",
+      "limit",
+    ]);
+    if (Object.keys(req.query).some((field) => !allowedQueryFields.has(field))) {
+      return res.status(400).json({
+        success: false,
+        message: "Request contains unsupported query parameters.",
+      });
+    }
+
+    const search = readQueryText(req.query, "search", 100);
+    if (search.error) {
+      return res.status(400).json({ success: false, message: search.error });
+    }
+    const approvalStatus = readQueryText(req.query, "approvalStatus", 20);
+    if (approvalStatus.error) {
+      return res.status(400).json({ success: false, message: approvalStatus.error });
+    }
+    if (
+      approvalStatus.value !== undefined &&
+      !["pending", "approved", "rejected"].includes(approvalStatus.value)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'approvalStatus must be "pending", "approved", or "rejected".',
+      });
+    }
+    let isActive;
+    if (req.query.isActive !== undefined) {
+      if (req.query.isActive !== "true" && req.query.isActive !== "false") {
+        return res.status(400).json({
+          success: false,
+          message: 'isActive must be "true" or "false".',
+        });
+      }
+      isActive = req.query.isActive === "true";
+    }
+
+    const page = readPositiveInteger(req.query, "page", 1);
+    const limit = readPositiveInteger(req.query, "limit", 20, 100);
+    if (page.error || limit.error) {
+      return res.status(400).json({
+        success: false,
+        message: page.error ?? limit.error,
+      });
+    }
+    const skip = (page.value - 1) * limit.value;
+    if (!Number.isSafeInteger(skip)) {
+      return res.status(400).json({ success: false, message: "page is too large." });
+    }
+
+    const filter = { tutorEmail: req.tutorProfile.email };
+    if (approvalStatus.value !== undefined) filter.approvalStatus = approvalStatus.value;
+    if (isActive !== undefined) filter.isActive = isActive;
+    if (search.value) {
+      const searchRegex = { $regex: escapeRegex(search.value), $options: "i" };
+      filter.$or = [
+        { title: searchRegex },
+        { subject: searchRegex },
+        { classLevel: searchRegex },
+      ];
+    }
+
+    try {
+      const totalItems = await tuitionsCollection.countDocuments(filter);
+      const tuitions = await tuitionsCollection
+        .find(filter, { projection: publicProjection })
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit.value)
+        .toArray();
+
+      return res.status(200).json({
+        success: true,
+        // `_id` mirrors `id` for existing consumers (e.g. getTutorTuitionOptions).
+        data: tuitions.map((tuition) => {
+          const mapped = publicTuition(tuition);
+          return { ...mapped, _id: mapped.id };
+        }),
+        pagination: {
+          page: page.value,
+          limit: limit.value,
+          totalItems,
+          totalPages: Math.ceil(totalItems / limit.value),
+        },
+      });
+    } catch (error) {
+      return databaseError(res, "Failed to list your tuition posts.", error);
+    }
+  });
+
   router.get("/", async (req, res) => {
     const allowedQueryFields = new Set([
       "search",
@@ -677,7 +786,49 @@ export function createTuitionRoutes({
     }
   });
 
-  router.patch("/:id", authenticate, requireTutor, loadTutorProfile, async (req, res) => {
+  router.patch(
+    "/:id/status",
+    authenticate,
+    requireTutor,
+    loadTutorProfile,
+    async (req, res) => {
+      const id = parseTuitionId(req.params.id);
+      if (!id) {
+        return res.status(404).json({ success: false, message: "Tuition not found." });
+      }
+      if (
+        !req.body ||
+        typeof req.body !== "object" ||
+        Array.isArray(req.body) ||
+        Object.keys(req.body).some((key) => key !== "isActive") ||
+        typeof req.body.isActive !== "boolean"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "isActive must be provided as a boolean.",
+        });
+      }
+      try {
+        const result = await tuitionsCollection.updateOne(
+          { _id: id, tutorEmail: req.tutorProfile.email },
+          { $set: { isActive: req.body.isActive } },
+        );
+        if (result.matchedCount === 0) {
+          return res.status(404).json({ success: false, message: "Tuition not found." });
+        }
+        const updated = await tuitionsCollection.findOne({ _id: id });
+        return res.status(200).json({
+          success: true,
+          message: req.body.isActive ? "Tuition is now active." : "Tuition is now closed.",
+          data: publicTuition(updated),
+        });
+      } catch (error) {
+        return databaseError(res, "Failed to update tuition status.", error);
+      }
+    },
+  );
+
+  const updateOwnTuition = async (req, res) => {
     const id = parseTuitionId(req.params.id);
     if (!id) {
       return res.status(404).json({
@@ -744,8 +895,14 @@ export function createTuitionRoutes({
     } catch (error) {
       return databaseError(res, "Failed to update tuition.", error);
     }
-  });
+  };
 
+  router.patch("/:id", authenticate, requireTutor, loadTutorProfile, updateOwnTuition);
+  router.put("/:id", authenticate, requireTutor, loadTutorProfile, updateOwnTuition);
+
+  // Delete decision: block (409) when an accepted application exists, so an
+  // enrolled student is never silently orphaned. Otherwise delete the tuition
+  // together with its remaining (pending/rejected) applications.
   router.delete("/:id", authenticate, requireTutor, loadTutorProfile, async (req, res) => {
     const id = parseTuitionId(req.params.id);
     if (!id) {
@@ -756,6 +913,32 @@ export function createTuitionRoutes({
     }
 
     try {
+      const existing = await tuitionsCollection.findOne({
+        _id: id,
+        tutorEmail: req.tutorProfile.email,
+      });
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: "Tuition not found.",
+        });
+      }
+
+      if (applicationsCollection) {
+        const acceptedCount = await applicationsCollection.countDocuments({
+          tuitionId: id,
+          status: "accepted",
+        });
+        if (acceptedCount > 0) {
+          return res.status(409).json({
+            success: false,
+            code: "TUITION_HAS_ACCEPTED_APPLICATIONS",
+            message:
+              "This tuition has accepted applications and cannot be deleted. Close it instead so enrolled students keep their records.",
+          });
+        }
+      }
+
       const result = await tuitionsCollection.deleteOne({
         _id: id,
         tutorEmail: req.tutorProfile.email,
@@ -765,6 +948,9 @@ export function createTuitionRoutes({
           success: false,
           message: "Tuition not found.",
         });
+      }
+      if (applicationsCollection) {
+        await applicationsCollection.deleteMany({ tuitionId: id });
       }
       return res.status(200).json({
         success: true,
