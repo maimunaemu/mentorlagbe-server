@@ -16,6 +16,8 @@ import { createDashboardRoutes } from "./routes/dashboardRoutes.js";
 import { createAdminRoutes } from "./routes/adminRoutes.js";
 import { createApplicationRoutes } from "./routes/applicationRoutes.js";
 import { createUploadRoutes } from "./routes/uploadRoutes.js";
+import { createPaymentRoutes } from "./routes/paymentRoutes.js";
+import Stripe from "stripe";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -85,6 +87,23 @@ async function startServer() {
     res.json({ googleOAuthEnabled: app.locals.googleOAuthEnabled });
   });
   app.all("/api/auth/*splat", toNodeHandler(auth));
+
+  const stripeClient = process.env.STRIPE_SECRET_KEY
+    ? new Stripe(process.env.STRIPE_SECRET_KEY)
+    : null;
+  app.use(
+    "/api/payments",
+    createPaymentRoutes({
+      stripe: stripeClient,
+      webhookSecret: process.env.STRIPE_WEBHOOK_SECRET || null,
+      clientUrl: process.env.CLIENT_URL || process.env.FRONTEND_URL || "http://localhost:3000",
+      usersCollection: collections.users,
+      paymentsCollection: collections.payments,
+      authenticate: app.locals.authenticate,
+      requireRole: app.locals.requireRole,
+    }),
+  );
+
   app.use(express.json());
   app.use(
     "/api/users",
