@@ -15,6 +15,7 @@ import { createTuitionRoutes } from "./routes/tuitionRoutes.js";
 import { createDashboardRoutes } from "./routes/dashboardRoutes.js";
 import { createAdminRoutes } from "./routes/adminRoutes.js";
 import { createApplicationRoutes } from "./routes/applicationRoutes.js";
+import { createBookmarkRoutes } from "./routes/bookmarkRoutes.js";
 import { createUploadRoutes } from "./routes/uploadRoutes.js";
 import { createPaymentRoutes } from "./routes/paymentRoutes.js";
 import Stripe from "stripe";
@@ -121,6 +122,15 @@ async function startServer() {
       applicationsCollection: collections.applications,
       tuitionsCollection: collections.tuitions,
       usersCollection: collections.users,
+    }),
+  );
+  app.use(
+    "/api/bookmarks",
+    createBookmarkRoutes({
+      authenticate: app.locals.authenticate,
+      requireRole: app.locals.requireRole,
+      usersCollection: collections.users,
+      tuitionsCollection: collections.tuitions,
     }),
   );
   app.use(
