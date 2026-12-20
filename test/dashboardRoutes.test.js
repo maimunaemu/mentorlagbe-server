@@ -261,9 +261,11 @@ test("tutor statistics count only the tutor's own tuition and applicants", async
       },
     ],
     applications: [
-      { tuitionId: "tuition-1", studentEmail: "one@example.invalid" },
-      { tuitionId: "tuition-1", studentEmail: "two@example.invalid" },
-      { tuitionId: "tuition-3", studentEmail: "three@example.invalid" },
+      { tuitionId: "tuition-1", tutorEmail: "tutor@example.invalid", studentEmail: "one@example.invalid" },
+      { tuitionId: "tuition-1", tutorEmail: "tutor@example.invalid", studentEmail: "two@example.invalid" },
+      { tuitionId: "tuition-3", tutorEmail: "another@example.invalid", studentEmail: "three@example.invalid" },
+      // Counted by tutorEmail even though its tuition no longer exists.
+      { tuitionId: "deleted-tuition", tutorEmail: "tutor@example.invalid", studentEmail: "four@example.invalid" },
     ],
   });
   t.after(() => harness.close());
@@ -273,7 +275,7 @@ test("tutor statistics count only the tutor's own tuition and applicants", async
   assert.deepEqual(result.body.data, {
     totalTuitionsPosted: 2,
     activeApprovedTuitions: 1,
-    totalApplicantsReceived: 2,
+    totalApplicantsReceived: 3,
     currentPlan: "Free",
   });
 });

@@ -119,7 +119,7 @@ export function createDashboardRoutes({
         });
         if (!profile) return;
 
-        const [totalTuitionsPosted, activeApprovedTuitions, tuitionIds] =
+        const [totalTuitionsPosted, activeApprovedTuitions, totalApplicantsReceived] =
           await Promise.all([
             tuitionsCollection.countDocuments({ tutorEmail: profile.email }),
             tuitionsCollection.countDocuments({
@@ -127,18 +127,8 @@ export function createDashboardRoutes({
               approvalStatus: "approved",
               isActive: true,
             }),
-            tuitionsCollection.distinct("_id", {
-              tutorEmail: profile.email,
-            }),
+            applicationsCollection.countDocuments({ tutorEmail: profile.email }),
           ]);
-        const tuitionReferences = tuitionIds.flatMap((id) =>
-          typeof id?.toString === "function" ? [id.toString(), id] : [id],
-        );
-        const totalApplicantsReceived = tuitionReferences.length
-          ? await applicationsCollection.countDocuments({
-              tuitionId: { $in: tuitionReferences },
-            })
-          : 0;
 
         return res.status(200).json({
           success: true,
