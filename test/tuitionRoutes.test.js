@@ -221,6 +221,12 @@ class FakeCollection {
     this.documents.splice(index, 1);
     return { deletedCount: 1 };
   }
+
+  async deleteMany(filter) {
+    const before = this.documents.length;
+    this.documents = this.documents.filter((item) => !matches(item, filter));
+    return { deletedCount: before - this.documents.length };
+  }
 }
 
 function makeUser({
@@ -257,9 +263,11 @@ function makeTuition(overrides = {}) {
 async function createHarness({
   users = [makeUser()],
   tuitions = [],
+  applications = [],
 } = {}) {
   const usersCollection = new FakeCollection(users);
   const tuitionsCollection = new FakeCollection(tuitions);
+  const applicationsCollection = new FakeCollection(applications);
   const tokens = new Map(
     users.map((user) => [`test-${user.authUserId}`, user]),
   );
@@ -286,6 +294,7 @@ async function createHarness({
       authenticate,
       requireRole,
       tuitionsCollection,
+      applicationsCollection,
       usersCollection,
     }),
   );
@@ -297,6 +306,7 @@ async function createHarness({
   return {
     usersCollection,
     tuitionsCollection,
+    applicationsCollection,
     baseUrl: `http://127.0.0.1:${server.address().port}/api/tuitions`,
     close: () => new Promise((resolve, reject) => {
       server.close((error) => (error ? reject(error) : resolve()));
@@ -906,4 +916,151 @@ test("deleting a free tutor post releases its slot", async (t) => {
   assert.equal(harness.tuitionsCollection.documents.length, 1);
   assert.equal((await request(harness, "POST", "/", validInput, "test-auth-tutor-a")).status, 201);
   assert.equal(harness.tuitionsCollection.documents.length, 2);
+});
+
+test("GET /my returns only the tutor's posts with filters, search, and pagination", async (t) => {
+  const mine = [
+    makeTuition({ title: "Algebra basics" }),
+    makeTuition({ title: "Geometry basics", approvalStatus: "pending", isActive: false }),
+    makeTuition({ title: "Physics basics", approvalStatus: "rejected" }),
+  ];
+  const other = makeTuition({ tutorEmail: "tutor-b@example.invalid", title: "Algebra other" });
+  const harness = await createHarness({ tuitions: [...mine, other] });
+  t.after(() => harness.close());
+
+  assert.equal((await request(harness, "GET", "/my")).status, 401);
+
+  const all = await request(harness, "GET", "/my?page=1&limit=2", undefined, "test-auth-tutor-a");
+  assert.equal(all.status, 200);
+  assert.equal(all.body.data.length, 2);
+  assert.equal(all.body.pagination.totalItems, 3);
+  assert.equal(all.body.pagination.totalPages, 2);
+  assert.ok(all.body.data.every((item) => item.id && item._id === item.id));
+  assert.ok(all.body.data.every((item) => !("tutorEmail" in item)));
+
+  const pending = await request(harness, "GET", "/my?approvalStatus=pending", undefined, "test-auth-tutor-a");
+  assert.equal(pending.body.data.length, 1);
+  assert.equal(pending.body.data[0].isActive, false);
+
+  const inactive = await request(harness, "GET", "/my?isActive=false", undefined, "test-auth-tutor-a");
+  assert.equal(inactive.body.data.length, 1);
+
+  const searched = await request(harness, "GET", "/my?search=Geometry", undefined, "test-auth-tutor-a");
+  assert.equal(searched.body.data.length, 1);
+  assert.equal(searched.body.data[0].title, "Geometry basics");
+
+  assert.equal((await request(harness, "GET", "/my?approvalStatus=bogus", undefined, "test-auth-tutor-a")).status, 400);
+  assert.equal((await request(harness, "GET", "/my?isActive=yes", undefined, "test-auth-tutor-a")).status, 400);
+  assert.equal((await request(harness, "GET", "/my?foo=1", undefined, "test-auth-tutor-a")).status, 400);
+});
+
+test("bannerImage must be an https URL when present and is optional otherwise", async (t) => {
+  const harness = await createHarness({ users: [makeUser({ plan: "pro" })] });
+  t.after(() => harness.close());
+
+  assert.equal(
+    (await request(harness, "POST", "/", { ...validInput, bannerImage: "http://example.com/a.png" }, "test-auth-tutor-a")).status,
+    400,
+  );
+  assert.equal(
+    (await request(harness, "POST", "/", { ...validInput, bannerImage: "not-a-url" }, "test-auth-tutor-a")).status,
+    400,
+  );
+  const ok = await request(harness, "POST", "/", { ...validInput, bannerImage: "https://example.com/a.png" }, "test-auth-tutor-a");
+  assert.equal(ok.status, 201);
+  assert.equal(ok.body.data.bannerImage, "https://example.com/a.png");
+});
+
+test("Offline tuition requires a location on create", async (t) => {
+  const harness = await createHarness();
+  t.after(() => harness.close());
+  assert.equal(
+    (await request(harness, "POST", "/", { ...validInput, mode: "Offline" }, "test-auth-tutor-a")).status,
+    400,
+  );
+  assert.equal(
+    (await request(harness, "POST", "/", { ...validInput, mode: "Offline", location: "Dhaka" }, "test-auth-tutor-a")).status,
+    201,
+  );
+});
+
+test("tutors toggle isActive via PATCH /:id/status on their own posts only", async (t) => {
+  const own = makeTuition();
+  const other = makeTuition({ tutorEmail: "tutor-b@example.invalid" });
+  const harness = await createHarness({ tuitions: [own, other] });
+  t.after(() => harness.close());
+
+  const closed = await request(harness, "PATCH", `/${own._id}/status`, { isActive: false }, "test-auth-tutor-a");
+  assert.equal(closed.status, 200);
+  assert.equal(closed.body.data.isActive, false);
+  assert.equal(own.isActive, false);
+  // Approval status is untouched by toggling.
+  assert.equal(own.approvalStatus, "approved");
+
+  const reopened = await request(harness, "PATCH", `/${own._id}/status`, { isActive: true }, "test-auth-tutor-a");
+  assert.equal(reopened.body.data.isActive, true);
+
+  assert.equal(
+    (await request(harness, "PATCH", `/${other._id}/status`, { isActive: false }, "test-auth-tutor-a")).status,
+    404,
+  );
+  assert.equal(
+    (await request(harness, "PATCH", `/${own._id}/status`, { isActive: "false" }, "test-auth-tutor-a")).status,
+    400,
+  );
+  assert.equal(
+    (await request(harness, "PATCH", `/${own._id}/status`, { isActive: false, extra: 1 }, "test-auth-tutor-a")).status,
+    400,
+  );
+  assert.equal(
+    (await request(harness, "PATCH", `/${own._id}/status`, { isActive: false })).status,
+    401,
+  );
+});
+
+test("PUT updates an own post like PATCH and resets approved to pending", async (t) => {
+  const existing = makeTuition();
+  const harness = await createHarness({ tuitions: [existing] });
+  t.after(() => harness.close());
+  const result = await request(harness, "PUT", `/${existing._id}`, { monthlyFee: 6000 }, "test-auth-tutor-a");
+  assert.equal(result.status, 200);
+  assert.equal(result.body.data.monthlyFee, 6000);
+  assert.equal(result.body.data.approvalStatus, "pending");
+});
+
+test("delete is blocked with 409 when an accepted application exists", async (t) => {
+  const own = makeTuition();
+  const harness = await createHarness({
+    tuitions: [own],
+    applications: [
+      { _id: new ObjectId(), tuitionId: own._id, status: "pending", tutorEmail: own.tutorEmail },
+      { _id: new ObjectId(), tuitionId: own._id, status: "accepted", tutorEmail: own.tutorEmail },
+    ],
+  });
+  t.after(() => harness.close());
+
+  const blocked = await request(harness, "DELETE", `/${own._id}`, undefined, "test-auth-tutor-a");
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.code, "TUITION_HAS_ACCEPTED_APPLICATIONS");
+  assert.equal(harness.tuitionsCollection.documents.length, 1);
+  assert.equal(harness.applicationsCollection.documents.length, 2);
+});
+
+test("delete removes the tuition and its non-accepted applications", async (t) => {
+  const own = makeTuition();
+  const otherTuition = makeTuition({ _id: new ObjectId(), title: "Other" });
+  const harness = await createHarness({
+    tuitions: [own, otherTuition],
+    applications: [
+      { _id: new ObjectId(), tuitionId: own._id, status: "pending" },
+      { _id: new ObjectId(), tuitionId: own._id, status: "rejected" },
+      { _id: new ObjectId(), tuitionId: otherTuition._id, status: "pending" },
+    ],
+  });
+  t.after(() => harness.close());
+
+  assert.equal((await request(harness, "DELETE", `/${own._id}`, undefined, "test-auth-tutor-a")).status, 200);
+  assert.equal(harness.tuitionsCollection.documents.length, 1);
+  assert.equal(harness.applicationsCollection.documents.length, 1);
+  assert.equal(String(harness.applicationsCollection.documents[0].tuitionId), String(otherTuition._id));
 });
