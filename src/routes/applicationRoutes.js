@@ -19,6 +19,26 @@ const applicationProjection = {
   appliedAt: 1,
 };
 
+// Tutor-facing projection: same fields without the tutor's own email.
+const tutorApplicationProjection = {
+  _id: 1,
+  tuitionId: 1,
+  tuitionTitle: 1,
+  subject: 1,
+  monthlyFee: 1,
+  studentName: 1,
+  studentEmail: 1,
+  studentPhone: 1,
+  preferredSchedule: 1,
+  studentNote: 1,
+  status: 1,
+  appliedAt: 1,
+};
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function databaseError(res, context, error) {
   logDatabaseError(context, error);
   return res.status(500).json({
@@ -110,6 +130,7 @@ export function createApplicationRoutes({
 }) {
   const router = Router();
   const requireStudent = requireRole("student");
+  const requireTutor = requireRole("tutor");
 
   router.post("/", authenticate, requireStudent, async (req, res) => {
     const validation = validateApplicationBody(req.body);
@@ -238,6 +259,150 @@ export function createApplicationRoutes({
       });
     } catch (error) {
       return databaseError(res, "Failed to list student applications.", error);
+    }
+  });
+
+  router.get("/tutor", authenticate, requireTutor, async (req, res) => {
+    const allowed = new Set(["status", "tuitionId", "search", "page", "limit"]);
+    if (Object.keys(req.query).some((key) => !allowed.has(key))) {
+      return res.status(400).json({ success: false, message: "Unsupported query parameter." });
+    }
+
+    const status = req.query.status ?? "all";
+    if (
+      typeof status !== "string" ||
+      !["all", "pending", "accepted", "rejected"].includes(status)
+    ) {
+      return res.status(400).json({ success: false, message: "status is invalid." });
+    }
+
+    let tuitionId;
+    if (req.query.tuitionId !== undefined) {
+      tuitionId = parseObjectId(req.query.tuitionId);
+      if (!tuitionId) {
+        return res.status(400).json({ success: false, message: "tuitionId is invalid." });
+      }
+    }
+
+    let search;
+    if (req.query.search !== undefined) {
+      if (typeof req.query.search !== "string") {
+        return res.status(400).json({ success: false, message: "search must be a string." });
+      }
+      search = req.query.search.trim();
+      if (search.length > 100) {
+        return res.status(400).json({ success: false, message: "search is too long." });
+      }
+      if (!search) search = undefined;
+    }
+
+    const pagination = parsePagination(req.query);
+    if (pagination.error) {
+      return res.status(400).json({ success: false, message: pagination.error });
+    }
+
+    // Base filter is always this tutor. A tuitionId that is not this tutor's
+    // (or does not exist) simply matches nothing within this tutor's
+    // applications, yielding an empty result rather than an error.
+    // Counts respect tuitionId/search but ignore the status filter.
+    const baseFilter = { tutorEmail: req.auth.email };
+    if (tuitionId) baseFilter.tuitionId = tuitionId;
+    if (search) {
+      const searchRegex = { $regex: escapeRegex(search), $options: "i" };
+      baseFilter.$or = [
+        { studentName: searchRegex },
+        { studentEmail: searchRegex },
+        { tuitionTitle: searchRegex },
+      ];
+    }
+    const filter = status === "all" ? baseFilter : { ...baseFilter, status };
+
+    try {
+      const [total, applications, all, pending, accepted, rejected] = await Promise.all([
+        applicationsCollection.countDocuments(filter),
+        applicationsCollection
+          .find(filter, { projection: tutorApplicationProjection })
+          .sort({ appliedAt: -1, _id: -1 })
+          .skip(pagination.skip)
+          .limit(pagination.limit)
+          .toArray(),
+        applicationsCollection.countDocuments(baseFilter),
+        applicationsCollection.countDocuments({ ...baseFilter, status: "pending" }),
+        applicationsCollection.countDocuments({ ...baseFilter, status: "accepted" }),
+        applicationsCollection.countDocuments({ ...baseFilter, status: "rejected" }),
+      ]);
+
+      return res.status(200).json({
+        success: true,
+        applications,
+        total,
+        page: pagination.page,
+        totalPages: Math.ceil(total / pagination.limit),
+        counts: { all, pending, accepted, rejected },
+      });
+    } catch (error) {
+      return databaseError(res, "Failed to list tutor applications.", error);
+    }
+  });
+
+  router.patch("/:id/status", authenticate, requireTutor, async (req, res) => {
+    const id = parseObjectId(req.params.id);
+    if (!id) return res.status(400).json({ success: false, message: "Application id is invalid." });
+
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return res.status(400).json({ success: false, message: "Request body must be a JSON object." });
+    }
+    const allowedFields = new Set(["status", "expectedStatus"]);
+    if (Object.keys(body).some((field) => !allowedFields.has(field))) {
+      return res.status(400).json({ success: false, message: "Request contains unsupported fields." });
+    }
+    if (body.status !== "accepted" && body.status !== "rejected") {
+      return res.status(400).json({ success: false, message: "status must be accepted or rejected." });
+    }
+    if (
+      body.expectedStatus !== undefined &&
+      !["pending", "accepted", "rejected"].includes(body.expectedStatus)
+    ) {
+      return res.status(400).json({ success: false, message: "expectedStatus is invalid." });
+    }
+
+    const ownerFilter = { _id: id, tutorEmail: req.auth.email };
+    const atomicFilter =
+      body.expectedStatus !== undefined
+        ? { ...ownerFilter, status: body.expectedStatus }
+        : ownerFilter;
+
+    try {
+      const result = await applicationsCollection.findOneAndUpdate(
+        atomicFilter,
+        { $set: { status: body.status } },
+        { projection: tutorApplicationProjection, returnDocument: "after" },
+      );
+      // MongoDB driver returns the updated document (older shapes wrap it in
+      // { value }); normalise both.
+      const updated =
+        result && typeof result === "object" && "value" in result && !("_id" in result)
+          ? result.value
+          : result;
+
+      if (!updated || !updated._id) {
+        const existing = await applicationsCollection.findOne(ownerFilter);
+        if (!existing) {
+          return res.status(404).json({ success: false, message: "Application not found." });
+        }
+        if (body.expectedStatus !== undefined && existing.status !== body.expectedStatus) {
+          return res.status(409).json({
+            success: false,
+            message: "The application status changed since it was loaded.",
+          });
+        }
+        return res.status(404).json({ success: false, message: "Application not found." });
+      }
+
+      return res.status(200).json({ success: true, application: updated });
+    } catch (error) {
+      return databaseError(res, "Failed to update application status.", error);
     }
   });
 
