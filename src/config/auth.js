@@ -67,13 +67,13 @@ function getAuthConfiguration() {
     ? path.slice(0, -"/api/auth".length)
     : path;
   const baseURL = `${url.origin}${basePath}`.replace(/\/+$/, "") || url.origin;
-  const frontendUrl = process.env.FRONTEND_URL || "http://localhost:3000";
+  const frontendUrl = process.env.CLIENT_URL || process.env.FRONTEND_URL || "http://localhost:3000";
 
   let frontendOrigin;
   try {
     frontendOrigin = new URL(frontendUrl).origin;
   } catch {
-    throw new Error("FRONTEND_URL must be a valid absolute URL.");
+    throw new Error("CLIENT_URL (or legacy FRONTEND_URL) must be a valid absolute URL.");
   }
 
   return { secret, baseURL, frontendOrigin };

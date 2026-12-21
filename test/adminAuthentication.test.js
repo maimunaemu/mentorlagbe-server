@@ -33,12 +33,13 @@ class FakeUsersCollection {
 }
 
 function configureTestAuth(t) {
-  const keys = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "FRONTEND_URL"];
+  const keys = ["BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "CLIENT_URL", "FRONTEND_URL"];
   const originalValues = new Map(
     keys.map((key) => [key, process.env[key]]),
   );
   process.env.BETTER_AUTH_SECRET = "test-only-better-auth-secret-with-enough-length";
   process.env.BETTER_AUTH_URL = "http://localhost:5000";
+  delete process.env.CLIENT_URL;
   process.env.FRONTEND_URL = "http://localhost:3000";
 
   t.after(() => {
