@@ -9,6 +9,10 @@ import { createUserRoutes } from "../src/routes/userRoutes.js";
 
 function matches(document, filter) {
   for (const [field, expected] of Object.entries(filter)) {
+    if (field === "$and") {
+      if (!expected.every((clause) => matches(document, clause))) return false;
+      continue;
+    }
     if (field === "$or") {
       if (!expected.some((clause) => matches(document, clause))) return false;
       continue;
@@ -466,7 +470,8 @@ test("students can only cancel their own pending applications", async (t) => {
 test("profile reads include the id and profile updates synchronize Better Auth for every role", async (t) => {
   const users = [student, tutor, admin];
   const authUsers = users.map((user) => ({
-    _id: user.authUserId,
+    _id: new ObjectId(),
+    id: user.authUserId,
     email: user.email,
     role: user.role,
     name: user.name,
@@ -497,7 +502,7 @@ test("profile reads include the id and profile updates synchronize Better Auth f
     assert.equal(updated.body.user.image, "https://cdn.example.invalid/profile.png");
     assert.equal("authUserId" in updated.body.user, false);
 
-    const authUser = harness.authUsers.documents.find((item) => item._id === user.authUserId);
+    const authUser = harness.authUsers.documents.find((item) => item.id === user.authUserId);
     assert.equal(authUser.name, `${user.name} Updated`);
     assert.equal(authUser.image, "https://cdn.example.invalid/profile.png");
   }
@@ -513,7 +518,8 @@ test("profile reads include the id and profile updates synchronize Better Auth f
 
 test("profile updates reject protected fields and invalid values and accept clearing image", async (t) => {
   const authUser = {
-    _id: student.authUserId,
+    _id: new ObjectId(),
+    id: student.authUserId,
     email: student.email,
     role: student.role,
     name: student.name,
@@ -561,4 +567,47 @@ test("profile updates reject protected fields and invalid values and accept clea
     body: { name: "Updated Student" },
   });
   assert.equal(mismatch.status, 409);
+});
+
+test("profile updates repair a stale Better Auth role for the linked account", async (t) => {
+  const harness = await createHarness({
+    users: [student],
+    authUsers: [{
+      _id: new ObjectId(),
+      id: student.authUserId,
+      email: student.email,
+      role: "tutor",
+      name: student.name,
+      image: null,
+    }],
+  });
+  t.after(() => harness.close());
+
+  const result = await request(harness, "PATCH", "/users/me", {
+    token: studentToken,
+    body: { bio: "Updated safely." },
+  });
+
+  assert.equal(result.status, 200);
+  assert.equal(
+    harness.authUsers.documents[0].role,
+    "student",
+  );
+  assert.equal(result.body.user.bio, "Updated safely.");
+});
+
+test("profile updates reject a missing Better Auth account", async (t) => {
+  const harness = await createHarness({ users: [student], authUsers: [] });
+  t.after(() => harness.close());
+
+  const result = await request(harness, "PATCH", "/users/me", {
+    token: studentToken,
+    body: { bio: "Should not update." },
+  });
+
+  assert.equal(result.status, 409);
+  assert.equal(
+    result.body.message,
+    "The linked Better Auth account does not match the application profile.",
+  );
 });

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { logDatabaseError } from "../config/db.js";
 import { isPlausiblePhone } from "../utils/validation.js";
+import { betterAuthUserFilter } from "../utils/betterAuthUser.js";
 
 const profileProjection = {
   _id: 1,
@@ -157,14 +158,13 @@ export function createUserRoutes(
       }
 
       const authUser = await authUsersCollection.findOne(
-        { _id: req.auth.userId },
+        betterAuthUserFilter(req.auth.userId),
         { projection: { _id: 1, email: 1, role: 1 } },
       );
       if (
         !authUser ||
         typeof authUser.email !== "string" ||
-        authUser.email.trim().toLowerCase() !== profile.email.trim().toLowerCase() ||
-        authUser.role !== profile.role
+        authUser.email.trim().toLowerCase() !== profile.email.trim().toLowerCase()
       ) {
         return res.status(409).json({
           success: false,
@@ -173,6 +173,12 @@ export function createUserRoutes(
       }
 
       const authUpdate = {};
+      if (authUser.role !== profile.role) {
+        // The authenticated application profile is authoritative for role checks.
+        // Repair a stale Better Auth role only after the account ID and normalized
+        // email have already been verified to belong to this request.
+        authUpdate.role = profile.role;
+      }
       if (Object.hasOwn(validation.value, "name")) {
         authUpdate.name = validation.value.name;
       }
@@ -199,11 +205,7 @@ export function createUserRoutes(
 
         if (Object.keys(authUpdate).length > 0) {
           const authResult = await authUsersCollection.updateOne(
-            {
-              _id: req.auth.userId,
-              email: authUser.email,
-              role: profile.role,
-            },
+            betterAuthUserFilter(req.auth.userId, { email: authUser.email }),
             { $set: authUpdate },
             { session },
           );

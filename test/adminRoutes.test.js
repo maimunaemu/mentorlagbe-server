@@ -8,6 +8,10 @@ import { createAdminRoutes } from "../src/routes/adminRoutes.js";
 
 function matches(document, filter) {
   for (const [field, expected] of Object.entries(filter)) {
+    if (field === "$and") {
+      if (!expected.every((clause) => matches(document, clause))) return false;
+      continue;
+    }
     if (field === "$or") {
       if (!expected.some((clause) => matches(document, clause))) return false;
       continue;
@@ -336,9 +340,9 @@ test("user search, role and plan filters paginate and never expose auth internal
 });
 
 test("role changes enforce constraints and synchronize both account records", async (t) => {
-  const authStudent = { _id: "student-auth", role: "student" };
-  const authTutor = { _id: "tutor-auth", role: "tutor" };
-  const authAdmin = { _id: "another-admin-auth", role: "admin" };
+  const authStudent = { _id: new ObjectId(), id: "student-auth", role: "student" };
+  const authTutor = { _id: new ObjectId(), id: "tutor-auth", role: "tutor" };
+  const authAdmin = { _id: new ObjectId(), id: "another-admin-auth", role: "admin" };
   const anotherAdmin = user({
     authUserId: "another-admin-auth",
     email: "another-admin@example.invalid",
@@ -359,7 +363,7 @@ test("role changes enforce constraints and synchronize both account records", as
   assert.equal(promoted.status, 200);
   assert.equal(promoted.body.user.role, "tutor");
   assert.equal(harness.users.documents.find((item) => item._id.equals(student._id)).role, "tutor");
-  assert.equal(harness.authUsers.documents.find((item) => item._id === student.authUserId).role, "tutor");
+  assert.equal(harness.authUsers.documents.find((item) => item.id === student.authUserId).role, "tutor");
 
   const self = await request(harness, "PATCH", `/users/${admin._id}/role`, {
     token: adminToken,

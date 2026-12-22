@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { ObjectId } from "mongodb";
 import { logDatabaseError } from "../config/db.js";
+import { betterAuthUserFilter } from "../utils/betterAuthUser.js";
 
 const userProjection = {
   _id: 1,
@@ -331,7 +332,7 @@ export function createAdminRoutes({
         }
 
         const authResult = await authUsersCollection.updateOne(
-          { _id: user.authUserId, role: previousRole },
+          betterAuthUserFilter(user.authUserId, { role: previousRole }),
           { $set: { role } },
           { session },
         );
