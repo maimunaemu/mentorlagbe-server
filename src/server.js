@@ -22,11 +22,12 @@ import Stripe from "stripe";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
-const allowedOrigin = process.env.CLIENT_URL || process.env.FRONTEND_URL || "http://localhost:3000";
+const allowedOrigins = (process.env.CLIENT_URL || process.env.FRONTEND_URL || "")
+  .split(",").map((value) => value.trim()).filter(Boolean);
 
 app.use(
   cors({
-    origin: allowedOrigin,
+    origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)),
     credentials: true,
     allowedHeaders: ["Authorization", "Content-Type"],
   }),
@@ -97,7 +98,7 @@ async function startServer() {
     createPaymentRoutes({
       stripe: stripeClient,
       webhookSecret: process.env.STRIPE_WEBHOOK_SECRET || null,
-      clientUrl: process.env.CLIENT_URL || process.env.FRONTEND_URL || "http://localhost:3000",
+      clientUrl: allowedOrigins[0],
       usersCollection: collections.users,
       paymentsCollection: collections.payments,
       authenticate: app.locals.authenticate,

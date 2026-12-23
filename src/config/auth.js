@@ -67,16 +67,18 @@ function getAuthConfiguration() {
     ? path.slice(0, -"/api/auth".length)
     : path;
   const baseURL = `${url.origin}${basePath}`.replace(/\/+$/, "") || url.origin;
-  const frontendUrl = process.env.CLIENT_URL || process.env.FRONTEND_URL || "http://localhost:3000";
-
-  let frontendOrigin;
-  try {
-    frontendOrigin = new URL(frontendUrl).origin;
-  } catch {
-    throw new Error("CLIENT_URL (or legacy FRONTEND_URL) must be a valid absolute URL.");
+  const frontendUrls = (process.env.CLIENT_URL || process.env.FRONTEND_URL || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (frontendUrls.length === 0) {
+    throw new Error("CLIENT_URL (or legacy FRONTEND_URL) must be configured.");
   }
+  const frontendOrigins = frontendUrls.map((frontendUrl) => {
+    try { return new URL(frontendUrl).origin; } catch { throw new Error("CLIENT_URL contains an invalid absolute URL."); }
+  });
 
-  return { secret, baseURL, frontendOrigin };
+  return { secret, baseURL, frontendOrigins };
 }
 
 export function createAuth({
@@ -86,7 +88,7 @@ export function createAuth({
   databaseAdapter,
   allowAdminProvisioning = false,
 }) {
-  const { secret, baseURL, frontendOrigin } = getAuthConfiguration();
+  const { secret, baseURL, frontendOrigins } = getAuthConfiguration();
   const googleOAuth = getGoogleOAuthConfiguration();
 
   const auth = betterAuth({
@@ -94,7 +96,7 @@ export function createAuth({
     baseURL,
     basePath: "/api/auth",
     secret,
-    trustedOrigins: [frontendOrigin],
+    trustedOrigins: frontendOrigins,
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 6,
