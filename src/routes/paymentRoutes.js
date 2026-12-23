@@ -22,7 +22,10 @@ export function createPaymentRoutes({
 }) {
   const router = Router();
   const requireStudentOrTutor = requireRole("student", "tutor");
-  const baseUrl = (clientUrl || "http://localhost:3000").replace(/\/+$/, "");
+  if (typeof clientUrl !== "string" || !clientUrl.trim()) {
+    throw new Error("CLIENT_URL is required for payment redirect URLs.");
+  }
+  const baseUrl = clientUrl.trim().replace(/\/+$/, "");
 
   async function fulfillCheckoutSession(session) {
     const metadata = session.metadata || {};

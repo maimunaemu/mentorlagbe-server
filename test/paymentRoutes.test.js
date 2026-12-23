@@ -84,7 +84,7 @@ async function createHarness({ users, stripe } = {}) {
   app.use("/api/payments", createPaymentRoutes({
     stripe: stripe === undefined ? fakeStripe() : stripe,
     webhookSecret: "whsec_test",
-    clientUrl: "http://localhost:3000",
+    clientUrl: "https://client.example.test",
     usersCollection,
     paymentsCollection,
     authenticate,
@@ -125,8 +125,8 @@ test("checkout creates tutor session with correct price/metadata/urls", async (t
   assert.equal(p.line_items[0].price_data.currency, "usd");
   assert.equal(p.line_items[0].price_data.product_data.name, "MentorLagbe Pro Tutor");
   assert.deepEqual(p.metadata, { userEmail: "tutor@example.invalid", userRole: "tutor", planName: "Pro Tutor" });
-  assert.equal(p.success_url, "http://localhost:3000/payment/success?session_id={CHECKOUT_SESSION_ID}");
-  assert.equal(p.cancel_url, "http://localhost:3000/payment/cancel");
+  assert.equal(p.success_url, "https://client.example.test/payment/success?session_id={CHECKOUT_SESSION_ID}");
+  assert.equal(p.cancel_url, "https://client.example.test/payment/cancel");
 });
 
 test("checkout creates student session at $10", async (t) => {
