@@ -14,8 +14,10 @@ export async function connectToDatabase() {
     throw new Error("MONGODB_URI is not configured.");
   }
 
-  mongoClient = new MongoClient(mongoUri);
-  await mongoClient.connect();
+  if (!mongoClient) {
+    mongoClient = new MongoClient(mongoUri);
+    await mongoClient.connect();
+  }
 
   return {
     client: mongoClient,

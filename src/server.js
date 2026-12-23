@@ -45,7 +45,13 @@ async function handleStartupFailure(context, error) {
   process.exitCode = 1;
 }
 
-async function startServer() {
+async function initializeApp() {
+  if (app.locals.initializationPromise) return app.locals.initializationPromise;
+  app.locals.initializationPromise = initializeAppOnce();
+  return app.locals.initializationPromise;
+}
+
+async function initializeAppOnce() {
   let databases;
   try {
     databases = await connectToDatabase();
@@ -181,10 +187,18 @@ async function startServer() {
 
   console.log("MongoDB connected and required indexes are initialized.");
   console.log("Better Auth is initialized with its database in MentorLagbeAuth.");
-
-  app.listen(PORT, () => {
-    console.log(`MentorLagbe server is running on port ${PORT}`);
-  });
+  return app;
 }
 
-void startServer();
+export default async function vercelHandler(req, res) {
+  await initializeApp();
+  return app(req, res);
+}
+
+if (process.env.VERCEL !== "1") {
+  void initializeApp().then(() => {
+    app.listen(PORT, () => {
+      console.log(`MentorLagbe server is running on port ${PORT}`);
+    });
+  });
+}
