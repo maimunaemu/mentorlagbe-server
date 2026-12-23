@@ -148,7 +148,7 @@ test("image uploads report missing configuration and upstream failures safely", 
   const failureBody = await upstreamFailure.json();
   assert.deepEqual(failureBody, {
     success: false,
-    message: "Image upload to ImgBB failed.",
+    message: "Image upload failed: upstream internal detail",
   });
   assert.equal(JSON.stringify(failureBody).includes("test-only-imgbb-key"), false);
 });

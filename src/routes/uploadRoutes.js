@@ -42,6 +42,11 @@ function receiveImage(req, res, next) {
   });
 }
 
+function upstreamMessage(result) {
+  const message = result?.error?.message;
+  return typeof message === "string" ? message : "ImgBB rejected the upload.";
+}
+
 export function createUploadRoutes(authenticate) {
   const router = Router();
 
@@ -75,17 +80,19 @@ export function createUploadRoutes(authenticate) {
       const result = await response.json();
       const url = result?.data?.display_url ?? result?.data?.url;
       if (!response.ok || result?.success !== true || typeof url !== "string") {
+        console.warn(`ImgBB upload rejected with HTTP ${response.status}: ${upstreamMessage(result)}`);
         return res.status(502).json({
           success: false,
-          message: "Image upload to ImgBB failed.",
+          message: `Image upload failed: ${upstreamMessage(result)}`,
         });
       }
 
       return res.status(200).json({ success: true, url });
-    } catch {
+    } catch (error) {
+      console.warn(`ImgBB upload request failed: ${error instanceof Error ? error.name : "UnknownError"}`);
       return res.status(502).json({
         success: false,
-        message: "Image upload to ImgBB failed.",
+        message: "Image upload failed: the image service could not be reached.",
       });
     }
   });
