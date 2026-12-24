@@ -19,6 +19,7 @@ import { createBookmarkRoutes } from "./routes/bookmarkRoutes.js";
 import { createUploadRoutes } from "./routes/uploadRoutes.js";
 import { createPaymentRoutes } from "./routes/paymentRoutes.js";
 import Stripe from "stripe";
+import { createVercelHandler } from "./utils/vercelHandler.js";
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -33,6 +34,10 @@ app.use(
   }),
 );
 
+app.get("/api/health", (_req, res) => {
+  res.json({ success: true });
+});
+
 async function handleStartupFailure(context, error) {
   logDatabaseError(context, error);
 
@@ -42,12 +47,15 @@ async function handleStartupFailure(context, error) {
     logDatabaseError("MongoDB client cleanup failed.", closeError);
   }
 
-  process.exitCode = 1;
+  throw error;
 }
 
 async function initializeApp() {
   if (app.locals.initializationPromise) return app.locals.initializationPromise;
-  app.locals.initializationPromise = initializeAppOnce();
+  app.locals.initializationPromise = initializeAppOnce().catch((error) => {
+    app.locals.initializationPromise = undefined;
+    throw error;
+  });
   return app.locals.initializationPromise;
 }
 
@@ -178,22 +186,18 @@ async function initializeAppOnce() {
     }),
   );
 
-  app.get("/api/health", (req, res) => {
-    res.json({
-      success: true,
-      message: "MentorLagbe server is running",
-    });
-  });
-
   console.log("MongoDB connected and required indexes are initialized.");
   console.log("Better Auth is initialized with its database in MentorLagbeAuth.");
   return app;
 }
 
-export default async function vercelHandler(req, res) {
-  await initializeApp();
-  return app(req, res);
-}
+export const vercelHandler = createVercelHandler({
+  app,
+  initialize: initializeApp,
+  logFailure: (error) => logDatabaseError("Vercel app initialization failed.", error),
+});
+
+export default vercelHandler;
 
 if (process.env.VERCEL !== "1") {
   void initializeApp().then(() => {
