@@ -6,12 +6,7 @@ Express and MongoDB API for students, tutors, and administrators in the MentorLa
 
 ## Quick links
 
-| Resource | Link |
-|---|---|
-| Live Site | <!-- LIVE_CLIENT_URL --> https://YOUR-CLIENT-LINK.vercel.app |
-| Server API | <!-- LIVE_SERVER_URL --> https://YOUR-SERVER-LINK.vercel.app |
-| Client Repository | https://github.com/maimunaemu/mentorlagbe-client |
-| Server Repository | https://github.com/maimunaemu/mentorlagbe-server |
+Live Link: https://mentorlagbe-client-henna.vercel.app
 
 ## Test accounts
 
