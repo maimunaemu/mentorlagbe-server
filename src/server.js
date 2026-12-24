@@ -24,13 +24,16 @@ import { createVercelHandler } from "./utils/vercelHandler.js";
 const app = express();
 const PORT = process.env.PORT || 5000;
 const allowedOrigins = (process.env.CLIENT_URL || process.env.FRONTEND_URL || "")
-  .split(",").map((value) => value.trim()).filter(Boolean);
+  .split(",")
+  .map((value) => value.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
 
 app.use(
   cors({
     origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)),
     credentials: true,
     allowedHeaders: ["Authorization", "Content-Type"],
+    exposedHeaders: ["set-auth-token"],
   }),
 );
 

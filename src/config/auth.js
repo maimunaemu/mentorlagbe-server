@@ -1,7 +1,7 @@
 import { APIError } from "better-auth/api";
 import { betterAuth } from "better-auth";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
-import { jwt } from "better-auth/plugins";
+import { bearer, jwt } from "better-auth/plugins";
 import { logDatabaseError } from "./db.js";
 
 const supportedRoles = new Set(["student", "tutor", "admin"]);
@@ -97,6 +97,19 @@ export function createAuth({
     basePath: "/api/auth",
     secret,
     trustedOrigins: frontendOrigins,
+    advanced: {
+      useSecureCookies: process.env.NODE_ENV === "production",
+      ...(process.env.NODE_ENV === "production"
+        ? {
+            defaultCookieAttributes: {
+              sameSite: "none",
+              secure: true,
+              httpOnly: true,
+              partitioned: true,
+            },
+          }
+        : {}),
+    },
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 6,
@@ -190,6 +203,7 @@ export function createAuth({
       },
     },
     plugins: [
+      bearer(),
       jwt({
         jwt: {
           issuer: baseURL,
